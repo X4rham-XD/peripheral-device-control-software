@@ -59,6 +59,45 @@ function runScan() {
   });
 }
 
+// Pointer speed (1-20, the slider in Windows mouse settings) and "Enhance pointer
+// precision" (acceleration), read and written through SystemParametersInfo.
+const PS_MOUSE = (action) => `
+$ErrorActionPreference = 'Stop'
+Add-Type -Namespace BC -Name Spi -MemberDefinition @'
+[DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint a, uint p, ref int v, uint f);
+[DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint a, uint p, IntPtr v, uint f);
+[DllImport("user32.dll", SetLastError = true)] public static extern bool SystemParametersInfo(uint a, uint p, int[] v, uint f);
+'@
+${action}
+$speed = 0; [void][BC.Spi]::SystemParametersInfo(0x70, 0, [ref]$speed, 0)
+$acc = New-Object int[] 3; [void][BC.Spi]::SystemParametersInfo(0x03, 0, $acc, 0)
+ConvertTo-Json -Compress @{ speed = $speed; accel = ($acc[2] -ne 0) }
+`;
+
+function runPs(script) {
+  return new Promise((resolve, reject) => {
+    if (process.platform !== 'win32') return reject(new Error('Windows only'));
+    const encoded = Buffer.from(script, 'utf16le').toString('base64');
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+      { windowsHide: true, timeout: 20000 }, (err, stdout) => {
+        if (err) return reject(err);
+        try { resolve(JSON.parse(stdout.trim())); } catch (e) { reject(e); }
+      });
+  });
+}
+
+function mouseGet() {
+  return runPs(PS_MOUSE(''));
+}
+
+// 0x71 SPI_SETMOUSESPEED, 0x04 SPI_SETMOUSE; flags 3 = save to the user profile and tell other apps.
+function mouseSet({ speed, accel }) {
+  const parts = [];
+  if (Number.isInteger(speed) && speed >= 1 && speed <= 20) parts.push(`[void][BC.Spi]::SystemParametersInfo(0x71, 0, [IntPtr]${speed}, 3)`);
+  if (typeof accel === 'boolean') parts.push(`$a = [int[]]@(${accel ? '6,10,1' : '0,0,0'}); [void][BC.Spi]::SystemParametersInfo(0x04, 0, $a, 3)`);
+  return runPs(PS_MOUSE(parts.join('\n')));
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1400,
@@ -68,6 +107,7 @@ function createWindow() {
     frame: false,
     backgroundColor: '#3D0808',
     title: 'Bloody Control',
+    icon: path.join(__dirname, 'src', 'assets', 'icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -82,6 +122,8 @@ ipcMain.handle('window:maximize', () => (win.isMaximized() ? win.unmaximize() : 
 ipcMain.handle('window:close', () => win.close());
 ipcMain.handle('devices:scan', () => runScan());
 ipcMain.handle('devices:last', () => lastScan);
+ipcMain.handle('mouse:get', () => mouseGet().catch((e) => ({ error: e.message })));
+ipcMain.handle('mouse:set', (_e, v) => mouseSet(v || {}).catch((e) => ({ error: e.message })));
 ipcMain.handle('app:setLoginItem', (_e, on) => {
   app.setLoginItemSettings({ openAtLogin: !!on });
   return app.getLoginItemSettings().openAtLogin;

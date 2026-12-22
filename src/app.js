@@ -16,6 +16,8 @@ const App = {
 
   init() {
     Store.load();
+    document.getElementById('brand').innerHTML = `${logoSvg()}<div><div class="nm">Bloody Control</div><div class="tag">Control Center</div></div>`;
+    playSplash();
     document.getElementById('win-close').onclick = () => window.host && window.host.close();
     document.getElementById('win-min').onclick = () => window.host && window.host.minimize();
     document.getElementById('win-max').onclick = () => window.host && window.host.maximize();
@@ -86,16 +88,21 @@ const App = {
   // Applies the user's corrections and splits devices into "ours" and "possible".
   devices() {
     const S = Store.state;
-    const enabled = (b) => b && S.settings.brands[b] !== false;
+    const onlyBrands = !!S.settings.onlyBrands;
+    const PERIPHERAL = new Set(['mouse', 'keyboard', 'headset']);
     const scanned = (this.scan.devices || []).map((d) => {
       const o = S.overrides[d.key];
-      const brand = o && 'brand' in o ? o.brand : d.brand;
+      const sure = d.confidence === 'confirmed';
+      // A brand guessed only from the chip maker is not shown as fact until the user confirms it.
+      const brand = o && 'brand' in o ? o.brand : sure ? d.brand : null;
       return {
         ...d,
+        guess: !sure && !(o && 'brand' in o) ? d.brand : null,
         brand,
         brandName: BRAND_NAMES[brand] || null,
         type: (o && o.type) || d.type,
         name: (o && o.name) || d.name,
+        originalName: d.name,
         overridden: !!o,
         hidden: !!(o && o.hidden),
         online: true,
@@ -103,20 +110,26 @@ const App = {
     });
     const manual = S.manual.map((m) => ({ ...m, brandName: BRAND_NAMES[m.brand], manual: true, online: true, bus: 'manual', battery: null, confidence: 'confirmed' }));
     const all = [...scanned, ...manual];
-    const isOurs = (d) => enabled(d.brand) && !d.hidden && (d.manual || d.confidence === 'confirmed' || d.overridden);
-    const ours = all.filter(isOurs);
+    const shown = (d) => {
+      if (d.hidden) return false;
+      if (S.overrides[d.key] && S.overrides[d.key].hidden === false) return true;
+      if (d.manual) return true;
+      if (onlyBrands) return !!d.brand;
+      return PERIPHERAL.has(d.type) || !!d.brand;
+    };
+    const ours = all.filter(shown);
     // Gear seen before but unplugged now stays in the list, greyed out.
     if (this.scan.supported && this.scan.at) {
       for (const [key, k] of Object.entries(S.known)) {
-        if (ours.some((d) => d.key === key) || !enabled(k.brand)) continue;
-        const o = S.overrides[key];
-        if (o && o.hidden) continue;
-        ours.push({ key, ...k, ...(o && o.type ? { type: o.type } : {}), brandName: BRAND_NAMES[k.brand], online: false, bus: 'usb', battery: null });
+        if (ours.some((d) => d.key === key)) continue;
+        const o = S.overrides[key] || {};
+        if (o.hidden || (onlyBrands && !k.brand)) continue;
+        ours.push({ key, ...k, name: o.name || k.name, type: o.type || k.type, brandName: BRAND_NAMES[k.brand], online: false, bus: 'usb', battery: null });
       }
     }
     const order = { mouse: 0, keyboard: 1, headset: 2, other: 3 };
     ours.sort((a, b) => (b.online - a.online) || (order[a.type] - order[b.type]) || a.name.localeCompare(b.name));
-    const possible = scanned.filter((d) => !d.overridden && d.confidence === 'possible' && enabled(d.brand));
+    const possible = scanned.filter((d) => d.guess && !d.hidden);
     return { ours, possible, all, scan: this.scan };
   },
 
@@ -255,9 +268,12 @@ const App = {
     for (const d of ours) {
       const known = d.battery != null;
       const low = known && d.battery <= S.settings.lowBattery;
+      const receiver = /receiver|dongle|2\.4\s?g/i.test(`${d.originalName || ''} ${d.name}`);
       const sub = !d.online ? 'Not connected'
         : known ? (low ? 'Low, charge soon' : d.bus === 'bluetooth' ? 'Bluetooth' : 'Wireless')
-          : d.bus === 'bluetooth' ? 'Level not reported' : d.manual ? 'Added by hand' : 'Wired or not reported';
+          : d.manual ? 'Added by hand'
+            : d.bus === 'bluetooth' ? 'Device does not report it'
+              : receiver ? 'Receiver does not share battery' : 'Not reported to Windows';
       box.append(h('div', { class: 'bat' + (low ? ' low' : '') },
         h('span', { class: 'ic' }, svg(typeIcon(d.type))),
         h('div', { style: { minWidth: 0 } }, h('div', { class: 'nm' }, d.name), h('div', { class: 'sub' }, sub)),
@@ -273,7 +289,11 @@ const App = {
         h('div', { class: 'cc-title' }, `DPI · ${mouse.name}`),
         h('div', { class: 'mini-dpi' }, c.dpi.stages.map((s, i) => s.on ? h('button', {
           class: i === c.dpi.active ? 'active' : '', title: `Stage ${i + 1}`,
-          onclick: () => { c.dpi.active = i; Store.save(); this.renderCC(); if (this.view.key === mouse.key) this.renderPage(); toast(`${s.v} DPI`); },
+          onclick: () => {
+            c.dpi.active = i; Store.save(); this.renderCC();
+            if (this.view.key === mouse.key) this.renderPage();
+            if (window.host && window.host.mouseSet && c.windowsSpeed) MouseSpeed.apply(c, { now: true }); else toast(`${s.v} DPI`);
+          },
         }, s.v >= 1000 ? `${(s.v / 1000).toFixed(s.v % 1000 ? 1 : 0)}k` : s.v) : null))));
     }
 

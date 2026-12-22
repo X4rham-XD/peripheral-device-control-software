@@ -293,3 +293,54 @@ function artFor(type, opts) {
 function typeIcon(type) {
   return I[type] || I.usb;
 }
+
+// Animated app logo, redrawn from the app icon so each part can move:
+// earcup rings pulse, a light runs along the headband, the eyes blink and the ghost floats.
+let logoId = 0;
+function logoSvg(cls = '') {
+  const p = `lg${logoId++}`;
+  const cup = (cx, cushion, ring, flip) => `
+    <g>
+      <rect x="${flip ? cx - 8 : cx - 24}" y="214" width="32" height="18" rx="4" fill="#E0000F"/>
+      <ellipse cx="${cushion}" cy="284" rx="22" ry="58" fill="#141417"/>
+      <ellipse cx="${cx}" cy="284" rx="44" ry="66" fill="url(#${p}cup)" stroke="#050506" stroke-width="4"/>
+      <ellipse class="lg-ring${flip ? ' lg-ring-r' : ''}" cx="${ring}" cy="284" rx="26" ry="46" fill="none" stroke="#FF3B30" stroke-width="6"/>
+      <ellipse cx="${ring}" cy="284" rx="17" ry="36" fill="#0c0c0e"/>
+      <ellipse cx="${cx - (flip ? -14 : 14)}" cy="248" rx="10" ry="14" fill="#fff" opacity=".08"/>
+    </g>`;
+  return `<svg class="logo ${cls}" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" aria-label="Bloody Control">
+    <defs>
+      <radialGradient id="${p}tile" cx=".3" cy=".25" r=".95"><stop offset="0" stop-color="#FF3A2E"/><stop offset=".55" stop-color="#DD0010"/><stop offset="1" stop-color="#860008"/></radialGradient>
+      <radialGradient id="${p}glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#FF6A5C" stop-opacity=".9"/><stop offset="1" stop-color="#FF3B30" stop-opacity="0"/></radialGradient>
+      <linearGradient id="${p}ghost" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#F2E2E2"/></linearGradient>
+      <linearGradient id="${p}cup" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3A3A40"/><stop offset=".6" stop-color="#151518"/><stop offset="1" stop-color="#08080A"/></linearGradient>
+      <linearGradient id="${p}band" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3C3C43"/><stop offset="1" stop-color="#121215"/></linearGradient>
+    </defs>
+    <rect x="16" y="16" width="480" height="480" rx="104" fill="url(#${p}tile)"/>
+    <rect x="17.5" y="17.5" width="477" height="477" rx="102.5" fill="none" stroke="#fff" stroke-opacity=".16" stroke-width="3"/>
+    <circle class="lg-glow" cx="256" cy="270" r="170" fill="url(#${p}glow)"/>
+    <g class="lg-float">
+      <path d="M256 432C236 402 160 330 147 290A112 112 0 1 1 365 290C352 330 276 402 256 432Z" fill="url(#${p}ghost)"/>
+      <g class="lg-eyes" fill="#2A0606" stroke="#B5000A" stroke-opacity=".55" stroke-width="3">
+        <path d="M204 232C219 241 235 250 247 257C243 273 232 283 218 283C204 283 196 271 197 256C198 246 200 238 204 232Z"/>
+        <path d="M308 232C293 241 277 250 265 257C269 273 280 283 294 283C308 283 316 271 315 256C314 246 312 238 308 232Z"/>
+      </g>
+      <path d="M104 238A152 152 0 0 1 408 238" fill="none" stroke="#050506" stroke-width="36" stroke-linecap="round"/>
+      <path d="M104 238A152 152 0 0 1 408 238" fill="none" stroke="url(#${p}band)" stroke-width="28" stroke-linecap="round"/>
+      <path d="M126 222A134 134 0 0 1 386 222" fill="none" stroke="#FF3B30" stroke-opacity=".5" stroke-width="6" stroke-linecap="round"/>
+      <path class="lg-band" d="M126 222A134 134 0 0 1 386 222" fill="none" stroke="#FFD2CC" stroke-width="7" stroke-linecap="round"/>
+      ${cup(102, 128, 92, false)}
+      ${cup(410, 384, 420, true)}
+    </g>
+  </svg>`;
+}
+
+// Launch animation; click to skip. Skipped entirely for people who turn animations off.
+function playSplash() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const el = h('div', { class: 'splash', html: `${logoSvg('splash-logo')}<div class="splash-name">Bloody Control</div><div class="splash-sub">Mouse · Keyboard · Headset</div>` });
+  const done = () => { el.classList.add('out'); setTimeout(() => el.remove(), 500); };
+  el.addEventListener('click', done);
+  document.body.append(el);
+  setTimeout(done, 1900);
+}

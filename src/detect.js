@@ -11,7 +11,7 @@
     { id: 'bloody',   name: 'Bloody',   names: /bloody|a4\s?tech/i, vids: { '09DA': 'brand' } },
     { id: 'redragon', name: 'Redragon', names: /redragon/i,
       vids: { '258A': 'chip', '0C45': 'chip', '04D9': 'chip', '25A7': 'chip', '1A2C': 'chip', '3151': 'chip' } },
-    { id: 'ewadn',    name: 'Ewadn',    names: /ewadn/i, vids: {} },
+    { id: 'ewadn',    name: 'Ewadn',    names: /e-?we?-?adn/i, vids: {} },
   ];
 
   // C-Media audio chip: the Bloody CM7.1 driver is for this chip, so a C-Media
@@ -36,17 +36,36 @@
     return typeof s === 'string' && s.trim() && !GENERIC.test(s.trim());
   }
 
+  // USB interface number (MI_00, MI_01…). The first interface is the device's main job:
+  // a mouse puts its pointer on MI_00 and keyboard keys (for macros) on a later one,
+  // a keyboard does the reverse. Devices without MI_ have a single interface.
+  function ifaceNo(id) {
+    const m = /[&\\]MI_([0-9A-F]{2})/i.exec(id || '');
+    return m ? parseInt(m[1], 16) : 0;
+  }
+
   function guessType(entries, name) {
-    const text = (name || '') + ' ' + entries.map((e) => `${e.name || ''} ${e.desc || ''}`).join(' ');
-    if (/head(set|phone)|earbud|audio|sound|speaker/i.test(text) && !/mouse|keyboard/i.test(name || '')) return 'headset';
-    if (/keyboard|keypad/i.test(name || '')) return 'keyboard';
-    if (/mouse/i.test(name || '')) return 'mouse';
+    const nm = name || '';
+    if (/keyboard|keypad/i.test(nm)) return 'keyboard';
+    if (/mouse/i.test(nm)) return 'mouse';
+    if (/head(set|phone)|earbud|earphone|microphone|\bmic\b|audio|sound|speaker/i.test(nm)) return 'headset';
     const classes = new Set(entries.map((e) => (e.cls || '').toLowerCase()));
     if (classes.has('media') || classes.has('audioendpoint')) return 'headset';
-    // Gaming mice also expose a keyboard interface (for macros), so a mouse wins.
-    if (classes.has('mouse')) return 'mouse';
-    if (classes.has('keyboard')) return 'keyboard';
+    const inputs = entries
+      .filter((e) => /^(mouse|keyboard)$/i.test(e.cls || ''))
+      .sort((a, b) => ifaceNo(a.id) - ifaceNo(b.id));
+    if (inputs.length) return inputs[0].cls.toLowerCase();
     return 'other';
+  }
+
+  function kindsOf(entries) {
+    const k = new Set();
+    for (const e of entries) {
+      const c = (e.cls || '').toLowerCase();
+      if (c === 'mouse' || c === 'keyboard') k.add(c);
+      if (c === 'media' || c === 'audioendpoint') k.add('headset');
+    }
+    return [...k];
   }
 
   function guessBrand(vid, texts) {
@@ -81,11 +100,18 @@
       const descs = g.entries.map((e) => e.desc).filter(goodName);
       const names = g.entries.map((e) => e.name).filter(goodName);
       const mfrs = g.entries.map((e) => e.mfr).filter(goodName);
-      const name = descs[0] || names[0] || null;
+      // Device Manager's own name first; if that is a generic one ("HID-compliant mouse"),
+      // the name the device reports about itself ("Bloody W70 Max", "2.4G Wireless Receiver").
+      const name = names[0] || descs[0] || null;
       const texts = [...descs, ...names, ...mfrs];
       const b = guessBrand(g.vid, texts);
       const brandInfo = BRANDS.find((x) => x.id === b.brand);
-      const bats = g.entries.map((e) => Number(e.bat)).filter((n) => Number.isFinite(n) && n >= 0 && n <= 100);
+      // A missing battery value must stay missing (Number(null) would read as 0%).
+      const bats = g.entries
+        .map((e) => e.bat)
+        .filter((v) => v !== null && v !== undefined && v !== '' && !Array.isArray(v))
+        .map(Number)
+        .filter((n) => Number.isFinite(n) && n >= 0 && n <= 100);
       const bus = g.entries.some((e) => busOf(e.id) === 'bluetooth') ? 'bluetooth' : 'usb';
       const type = guessType(g.entries, name);
       out.push({
@@ -103,6 +129,8 @@
         bus,
         battery: bats.length ? Math.max(...bats) : null,
         interfaces: g.entries.length,
+        kinds: kindsOf(g.entries),
+        names: [...new Set([...names, ...descs])],
       });
     }
     // Hubs, root controllers and similar never matter here.

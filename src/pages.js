@@ -1,6 +1,11 @@
 // Page renderers. Each returns a DOM element. `ctx` = { device, cfg, save, refresh, go }.
 
-const NOT_WRITTEN_NOTE = 'Saved in Bloody Control. Writing settings into the device itself is not supported yet.';
+const NOT_WRITTEN_NOTE = {
+  mouse: 'DPI stages and acceleration work now, through Windows. Polling rate, lift-off, buttons and lighting are saved here; sending them into the mouse needs its maker\'s protocol.',
+  keyboard: 'Saved in Bloody Control. Sending key assignments and colours into the keyboard needs its maker\'s protocol.',
+  headset: 'The EQ preview plays inside this app. Sending EQ, surround and lighting into the headset needs its maker\'s protocol.',
+  other: 'Saved in Bloody Control.',
+};
 
 function head(title, sub, right) {
   return h('div', { class: 'page-head' + (right ? ' row' : '') },
@@ -13,12 +18,12 @@ function tabs(list, cur, onPick) {
     h('button', { class: 'tab' + (t.id === cur ? ' active' : ''), onclick: () => onPick(t.id) }, t.label)));
 }
 
-function footNote() {
-  return h('p', { class: 'faint', style: { fontSize: '11.5px', margin: '16px 2px 0' } }, NOT_WRITTEN_NOTE);
+function footNote(type) {
+  return h('p', { class: 'faint', style: { fontSize: '11.5px', margin: '16px 2px 0' } }, NOT_WRITTEN_NOTE[type] || NOT_WRITTEN_NOTE.other);
 }
 
 function brandTag(d) {
-  return d.brandName ? h('span', { class: `brand-tag ${d.brand}` }, d.brandName) : h('span', { class: 'brand-tag' }, 'Unknown brand');
+  return d.brandName ? h('span', { class: `brand-tag ${d.brand}` }, d.brandName) : h('span', { class: 'brand-tag' }, d.type === 'other' ? 'Device' : d.type);
 }
 
 function assignSelect(value, defaults, onChange) {
@@ -49,9 +54,9 @@ Pages.overview = (ctx) => {
 
   if (!ours.length) {
     el.append(h('div', { class: 'card empty' },
-      h('h3', null, scan.supported ? 'No Bloody, Redragon or Ewadn device found yet' : 'Device detection runs in the Windows app'),
+      h('h3', null, scan.supported ? 'No mouse, keyboard or headset found yet' : 'Device detection runs in the Windows app'),
       h('p', null, scan.supported
-        ? 'Plug one in and it shows up here within a few seconds. If yours is listed under "Possible matches" below, confirm it.'
+        ? 'Plug one in and it shows up here within a few seconds. Gear on a 3.5 mm jack can be added by hand.'
         : 'Open Bloody Control on Windows to detect your devices, or add one by hand.'),
       h('div', { class: 'row', style: { justifyContent: 'center', marginTop: '14px' } },
         h('button', { class: 'btn primary', onclick: () => ctx.go({ page: 'devices' }) }, 'Add a device manually'))));
@@ -70,13 +75,13 @@ Pages.overview = (ctx) => {
 
   if (possible.length) {
     el.append(h('div', { class: 'card', style: { marginTop: '14px' } },
-      h('div', { class: 'card-head' }, h('h2', null, 'Possible matches'), h('span', { class: 'note' }, 'Found by chip maker, not by name')),
+      h('div', { class: 'card-head' }, h('h2', null, 'Which brand is this?'), h('span', { class: 'note' }, 'Guessed from the chip inside, not from the name')),
       h('div', { class: 'list' }, possible.map((d) => h('div', { class: 'list-row' },
         svg(typeIcon(d.type)),
-        h('div', null, h('div', { class: 'nm' }, d.name), h('div', { class: 'meta' }, `Looks like ${d.brandName} · ${d.hint || ''} · ${d.vid}:${d.pid}`)),
+        h('div', null, h('div', { class: 'nm' }, d.name), h('div', { class: 'meta' }, `Might be ${BRAND_NAMES[d.guess]} · ${d.hint || ''} · ${d.vid}:${d.pid}`)),
         h('div', { class: 'row' },
-          h('button', { class: 'btn small', onclick: () => { App.override(d.key, { brand: null, hidden: true }); toast('Hidden'); } }, 'Not mine'),
-          h('button', { class: 'btn small primary', onclick: () => { App.override(d.key, { brand: d.brand }); toast(`${d.name} added`); } }, `Yes, it's ${d.brandName}`)))))));
+          h('button', { class: 'btn small', onclick: () => { App.override(d.key, { brand: null }); toast('Brand cleared'); } }, `Not ${BRAND_NAMES[d.guess]}`),
+          h('button', { class: 'btn small primary', onclick: () => { App.override(d.key, { brand: d.guess }); toast(`${d.name}: ${BRAND_NAMES[d.guess]}`); } }, `Yes, it's ${BRAND_NAMES[d.guess]}`)))))));
   }
   return el;
 };
@@ -112,61 +117,149 @@ Pages.device = (ctx) => {
   }[d.type];
   const tab = list.some((t) => t.id === ctx.tab) ? ctx.tab : list[0].id;
   const body = (DeviceTabs[tab])(ctx);
-  return h('div', null, tabs(list, tab, (t) => ctx.go({ page: 'device', key: d.key, tab: t })), body, footNote());
+  // Name and type can be corrected here when Windows only gives a generic one.
+  const typeSel = h('select', { title: 'What this device is', onchange: () => {
+    App.override(d.key, { type: typeSel.value });
+    toast(`${d.name} is now shown as a ${typeSel.value}`);
+  } }, [['mouse', 'Mouse'], ['keyboard', 'Keyboard'], ['headset', 'Headset'], ['other', 'Other']].map(([v, l]) => h('option', { value: v, selected: v === d.type }, l)));
+  const rename = h('button', { class: 'btn small', onclick: async () => {
+    const n = await App.ask('Device name', d.name);
+    if (n && n !== d.name) { App.override(d.key, { name: n }); toast('Renamed'); }
+  } }, 'Rename');
+  const orig = d.originalName && d.originalName !== d.name ? h('span', { class: 'faint', style: { fontSize: '11.5px' } }, `Windows name: ${d.originalName}`) : null;
+  return h('div', null,
+    h('div', { class: 'row between wrap', style: { marginBottom: '16px' } },
+      h('div', { style: { marginBottom: '-16px' } }, tabs(list, tab, (t) => ctx.go({ page: 'device', key: d.key, tab: t }))),
+      h('div', { class: 'row' }, orig, d.manual ? null : rename, d.manual ? null : h('span', { class: 'row' }, h('span', { class: 'muted' }, 'Type'), typeSel))),
+    body, footNote(d.type));
 };
 
 const DeviceTabs = {};
 
 /* ---------- Mouse: performance ---------- */
+// Applies the active DPI stage through the Windows pointer speed. Debounced: each call
+// starts PowerShell, so only the last change of a quick slider drag is sent.
+const MouseSpeed = {
+  state: null,      // { speed, accel } as Windows reports it
+  _t: null,
+  async read() {
+    if (!window.host || !window.host.mouseGet) return null;
+    const r = await window.host.mouseGet();
+    if (r && !r.error) this.state = r;
+    return this.state;
+  },
+  apply(cfg, opts = {}) {
+    if (!window.host || !window.host.mouseSet || !cfg.windowsSpeed) return;
+    clearTimeout(this._t);
+    this._t = setTimeout(async () => {
+      const st = cfg.dpi.stages[cfg.dpi.active];
+      const m = speedForDpi(st.v, cfg.baseDpi);
+      const r = await window.host.mouseSet({ speed: m.speed });
+      if (!r || r.error) { toast(`Could not change pointer speed: ${(r && r.error) || 'no answer'}`); return; }
+      this.state = r;
+      if (!opts.quiet) toast(`${st.v} DPI · Windows pointer speed ${r.speed}/20`);
+      if (opts.after) opts.after(r);
+    }, opts.now ? 0 : 350);
+  },
+};
+
 DeviceTabs.performance = (ctx) => {
   const c = ctx.cfg;
+  const host = !!(window.host && window.host.mouseSet);
   const big = h('div', { class: 'dpi-big tnum' });
-  const paintBig = () => { big.replaceChildren(String(c.dpi.stages[c.dpi.active].v), h('small', null, 'DPI')); };
-  paintBig();
+  const sub = h('div', { class: 'muted', style: { fontSize: '12px', lineHeight: 1.5, whiteSpace: 'nowrap' } });
+  const winNow = h('b', { class: 'tnum' }, '…');
+  const paintBig = () => {
+    const st = c.dpi.stages[c.dpi.active];
+    const m = speedForDpi(st.v, c.baseDpi);
+    big.replaceChildren(String(st.v), h('small', null, 'DPI'));
+    sub.replaceChildren(
+      `Stage ${c.dpi.active + 1} · ${c.dpi.stages.filter((x) => x.on).length} stages on`, h('br'),
+      c.windowsSpeed ? `Windows speed ${m.speed}/20 (×${m.factor.toFixed(2).replace(/0$/, '')})${m.effective !== st.v ? ` ≈ ${m.effective} DPI` : ''}` : 'Not applied to Windows');
+  };
+  const paintWin = () => { winNow.textContent = MouseSpeed.state ? `${MouseSpeed.state.speed} / 20` : host ? '…' : 'Windows app only'; };
+  const changed = (applyNow) => { paintBig(); ctx.save(); ctx.refresh(); if (applyNow) MouseSpeed.apply(c, { after: paintWin }); };
 
   const stageList = h('div', { class: 'stack', style: { gap: '4px' } });
   const renderStages = () => {
     stageList.replaceChildren(...c.dpi.stages.map((s, i) => {
-      const num = h('div', { class: 'num tnum' }, s.v);
-      const row = h('div', { class: 'stage' + (i === c.dpi.active ? ' current' : '') + (s.on ? '' : ' disabled') },
-        h('button', { class: 'radio' + (i === c.dpi.active ? ' on' : ''), title: 'Use this stage', onclick: () => {
+      const isCur = i === c.dpi.active;
+      const num = h('input', { class: 'num tnum ms', type: 'number', min: 100, max: 26000, step: 50, value: s.v, title: 'Type an exact DPI' });
+      const slider = range({ min: 100, max: 16000, step: 50, value: Math.min(s.v, 16000), onInput: (v) => {
+        s.v = v; num.value = v; changed(i === c.dpi.active);
+      } });
+      num.addEventListener('change', () => {
+        const v = Math.max(100, Math.min(26000, Math.round((Number(num.value) || s.v) / 50) * 50));
+        s.v = v; num.value = v;
+        slider.value = Math.min(v, 16000);
+        slider.style.setProperty('--p', `${((Math.min(v, 16000) - 100) / 15900) * 100}%`);
+        changed(i === c.dpi.active);
+      });
+      return h('div', { class: 'stage' + (isCur ? ' current' : '') + (s.on ? '' : ' disabled') },
+        h('button', { class: 'radio' + (isCur ? ' on' : ''), title: 'Use this stage', onclick: () => {
           if (!s.on) return toast('Turn this stage on first');
-          c.dpi.active = i; ctx.save(); renderStages(); paintBig(); ctx.refresh();
+          c.dpi.active = i; renderStages(); changed(true);
         } }),
         h('div', { class: 'color-dot', style: { background: s.c }, title: 'Stage colour' },
-          h('input', { type: 'color', value: s.c.length === 7 ? s.c : '#ff3b30', oninput: (e) => { s.c = e.target.value; e.target.parentElement.style.background = s.c; ctx.save(); } })),
-        range({ min: 100, max: 16000, step: 50, value: s.v, onInput: (v) => { s.v = v; num.textContent = v; if (i === c.dpi.active) paintBig(); ctx.save(); } }),
+          h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(s.c) ? s.c : '#ff3b30', oninput: (e) => { s.c = e.target.value; e.target.parentElement.style.background = s.c; ctx.save(); } })),
+        slider,
         num,
         toggle(s.on, (v) => {
           if (!v && c.dpi.stages.filter((x) => x.on).length === 1) { toast('Keep at least one stage on'); renderStages(); return; }
           s.on = v;
-          if (!v && i === c.dpi.active) c.dpi.active = c.dpi.stages.findIndex((x) => x.on);
-          ctx.save(); renderStages(); paintBig(); ctx.refresh();
+          const moved = !v && i === c.dpi.active;
+          if (moved) c.dpi.active = c.dpi.stages.findIndex((x) => x.on);
+          renderStages(); changed(moved);
         }));
-      return row;
     }));
   };
   renderStages();
+
+  const baseIn = h('input', { class: 'input tnum', type: 'number', min: 100, max: 26000, step: 50, value: c.baseDpi, style: { width: '96px', textAlign: 'right' } });
+  baseIn.addEventListener('change', () => {
+    c.baseDpi = Math.max(100, Math.min(26000, Number(baseIn.value) || 1600)); baseIn.value = c.baseDpi;
+    changed(true);
+  });
+  const accelT = toggle(c.accel, async (v) => {
+    c.accel = v; ctx.save();
+    if (!host) return;
+    const r = await window.host.mouseSet({ accel: v });
+    if (!r || r.error) toast(`Could not change acceleration: ${(r && r.error) || 'no answer'}`);
+    else { MouseSpeed.state = r; toast(`Enhance pointer precision ${r.accel ? 'on' : 'off'}`); }
+  });
+  if (host) {
+    MouseSpeed.read().then((st) => {
+      paintWin();
+      if (st) { c.accel = st.accel; accelT.classList.toggle('on', st.accel); ctx.save(); }
+    });
+  }
+  paintBig(); paintWin();
 
   return h('div', null,
     head('Performance', 'DPI stages, polling rate and sensor behaviour'),
     h('div', { class: 'grid', style: { gridTemplateColumns: 'minmax(0, 1.5fr) minmax(0, 1fr)' } },
       h('div', { class: 'card' },
-        h('div', { class: 'card-head' },
-          h('div', { class: 'dpi-hero' }, big, h('div', { class: 'muted', style: { fontSize: '12px' } }, `Stage ${c.dpi.active + 1} of ${c.dpi.stages.filter((x) => x.on).length} active`)),
-          h('span', { class: 'note' }, 'The DPI button cycles through the stages that are on')),
-        stageList),
+        h('div', { class: 'card-head' }, h('div', { class: 'dpi-hero' }, big, sub)),
+        stageList,
+        h('div', { class: 'note', style: { marginTop: '10px' } }, 'Pick a stage to switch to it. Drag the slider or type a number to set its DPI.')),
       h('div', { class: 'stack' },
         h('div', { class: 'card stack' },
-          h('h2', null, 'Polling rate'),
-          chips([125, 250, 500, 1000].map((v) => ({ label: `${v} Hz`, value: v })), c.poll, (v) => { c.poll = v; ctx.save(); ctx.refresh(); }),
-          h('div', { class: 'note' }, 'How often the mouse reports to the PC. 1000 Hz is smoothest.')),
+          h('div', { class: 'card-head', style: { marginBottom: 0 } }, h('h2', null, 'Sensitivity'), h('span', { class: 'note' }, 'Now in Windows: ', winNow)),
+          setting('Apply DPI to Windows', 'Changes the Windows pointer speed to match the stage', toggle(c.windowsSpeed, (v) => { c.windowsSpeed = v; changed(v); })),
+          setting('Your mouse\'s own DPI', 'What the mouse is set to now (see its box or the DPI light)', baseIn),
+          setting('Enhance pointer precision', 'Windows mouse acceleration', accelT),
+          h('div', { class: 'row' },
+            h('button', { class: 'btn small', disabled: !host, onclick: async () => {
+              const r = await window.host.mouseSet({ speed: 10 });
+              if (r && !r.error) { MouseSpeed.state = r; paintWin(); toast('Windows pointer speed back to default (10)'); }
+            } }, 'Restore Windows default'))),
         h('div', { class: 'card stack' },
-          h('h2', null, 'Lift-off distance'),
-          chips(['1 mm', '2 mm', '3 mm'], c.liftoff, (v) => { c.liftoff = v; ctx.save(); })),
+          h('div', { class: 'card-head', style: { marginBottom: 0 } }, h('h2', null, 'Polling rate'), h('span', { class: 'note' }, 'Saved for the mouse')),
+          chips([125, 250, 500, 1000].map((v) => ({ label: `${v} Hz`, value: v })), c.poll, (v) => { c.poll = v; ctx.save(); ctx.refresh(); })),
         h('div', { class: 'card stack' },
-          setting('Angle snapping', 'Straightens slightly shaky lines', toggle(c.angleSnap, (v) => { c.angleSnap = v; ctx.save(); })),
-          setting('Acceleration', 'Faster moves travel further', toggle(c.accel, (v) => { c.accel = v; ctx.save(); }))))));
+          h('div', { class: 'card-head', style: { marginBottom: 0 } }, h('h2', null, 'Lift-off distance'), h('span', { class: 'note' }, 'Saved for the mouse')),
+          chips(['1 mm', '2 mm', '3 mm'], c.liftoff, (v) => { c.liftoff = v; ctx.save(); }),
+          setting('Angle snapping', 'Straightens slightly shaky lines', toggle(c.angleSnap, (v) => { c.angleSnap = v; ctx.save(); }))))));
 };
 
 /* ---------- Mouse: buttons ---------- */
@@ -214,6 +307,28 @@ const KB_LAYOUT = [
 ];
 const KEY_LABEL = {};
 KB_LAYOUT.forEach((r) => Array.isArray(r) && r.forEach((k) => { if (Array.isArray(k)) KEY_LABEL[k[0]] = k[1] ?? k[0]; }));
+
+// Draws the keyboard grid. onKey(code, el, event) fires on pointerdown and pointerenter.
+function buildKeyboard(onKey) {
+  const U = 32, G = 5;
+  const keyEls = {};
+  const el = h('div', { class: 'kb', style: { touchAction: 'none' } });
+  KB_LAYOUT.forEach((row) => {
+    if (row === 'gap') return el.append(h('div', { class: 'kb-gap' }));
+    const r = h('div', { class: 'kb-row' });
+    row.forEach((k) => {
+      if (typeof k === 'number') return r.append(h('div', { class: 'key-spacer', style: { width: `${k * U + (k - 1) * G + G}px`, marginLeft: `-${G}px` } }));
+      const [code, label = code, w = 1] = k;
+      const key = h('button', { class: 'key', style: { width: `${w * U + (w - 1) * G}px` }, title: code }, label);
+      key.addEventListener('pointerdown', (e) => { e.preventDefault(); key.releasePointerCapture && key.releasePointerCapture(e.pointerId); onKey(code, key, e); });
+      key.addEventListener('pointerenter', (e) => onKey(code, key, e));
+      keyEls[code] = key;
+      r.append(key);
+    });
+    el.append(r);
+  });
+  return { el, keyEls };
+}
 
 DeviceTabs.keys = (ctx) => {
   const c = ctx.cfg;
@@ -453,19 +568,77 @@ DeviceTabs.lighting = (ctx) => {
   apply();
 
   const zones = LIGHT_ZONES[d.type] || LIGHT_ZONES.other;
+  const effects = d.type === 'keyboard' ? ['Static', 'Per-key', ...LIGHT_EFFECTS.slice(1)] : LIGHT_EFFECTS;
+  const fxBox = h('div');
+  const renderFx = () => fxBox.replaceChildren(chips(effects, L.effect, (e) => { L.effect = e; ctx.save(); apply(); ctx.refresh(); if (paintKeys) paintKeys(); },
+    { Static: I.sun, 'Per-key': I.keyboard, Breathing: I.wave, Spectrum: I.cycle, Wave: I.bars, Reactive: I.spark, Off: I.off }));
+  renderFx();
+
+  // Per-key colours (keyboards): paint keys with the colour picked on the wheel.
+  let paintKeys = null;
+  let perKey = null;
+  if (d.type === 'keyboard') {
+    if (!L.keys) L.keys = {};
+    let mode = 'Paint';
+    let dragging = false;
+    const kb = buildKeyboard((code, el, ev) => {
+      if (ev.type === 'pointerdown') dragging = true;
+      else if (!dragging) return;
+      if (mode === 'Erase') delete L.keys[code]; else L.keys[code] = L.color;
+      if (L.effect !== 'Per-key') { L.effect = 'Per-key'; renderFx(); apply(); ctx.refresh(); }
+      ctx.save(); paintKeys();
+    });
+    const stopDrag = () => { dragging = false; if (!document.body.contains(kb.el)) window.removeEventListener('pointerup', stopDrag); };
+    window.addEventListener('pointerup', stopDrag);
+    kb.el.addEventListener('pointerleave', stopDrag);
+    paintKeys = () => {
+      const on = L.effect === 'Per-key';
+      for (const [code, el] of Object.entries(kb.keyEls)) {
+        const col = L.keys[code];
+        if (col) {
+          el.style.background = `linear-gradient(180deg, ${col}66, ${col}26)`;
+          el.style.boxShadow = `0 2px 0 rgba(0,0,0,.35), inset 0 0 0 1.5px ${col}, 0 0 ${on ? 12 : 4}px ${col}${on ? '99' : '44'}`;
+          el.style.color = '#fff';
+        } else {
+          el.style.background = ''; el.style.boxShadow = ''; el.style.color = '';
+        }
+        el.style.opacity = on || col ? '' : '.75';
+      }
+    };
+    const PRESETS = {
+      'All keys': () => Object.keys(kb.keyEls),
+      'WASD': () => ['KeyW', 'KeyA', 'KeyS', 'KeyD'],
+      'Arrows': () => ['ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight'],
+      'Number row': () => Object.keys(kb.keyEls).filter((k) => /^Digit\d$/.test(k)),
+      'F-keys': () => Object.keys(kb.keyEls).filter((k) => /^F\d+$/.test(k)),
+    };
+    perKey = h('div', { class: 'card', style: { marginTop: '14px' } },
+      h('div', { class: 'card-head' }, h('h2', null, 'Per-key colours'),
+        h('span', { class: 'note' }, 'Pick a colour on the wheel, then click or drag across keys')),
+      h('div', { class: 'row wrap', style: { marginBottom: '12px' } },
+        chips(['Paint', 'Erase'], mode, (m) => { mode = m; }),
+        h('span', { style: { flex: 1 } }),
+        ...Object.entries(PRESETS).map(([nm, keys]) => h('button', { class: 'btn small', onclick: () => {
+          for (const k of keys()) L.keys[k] = L.color;
+          L.effect = 'Per-key'; renderFx(); apply(); ctx.save(); ctx.refresh(); paintKeys(); toast(`${nm} → ${L.color}`);
+        } }, nm)),
+        h('button', { class: 'btn small ghost', onclick: () => { L.keys = {}; ctx.save(); paintKeys(); toast('Per-key colours cleared'); } }, 'Clear')),
+      h('div', { style: { overflowX: 'auto' } }, kb.el));
+    paintKeys();
+  }
+
   return h('div', null,
     head('RGB Lighting Studio', `Colours, effects and brightness for your ${d.type === 'other' ? 'device' : d.type}`),
     h('div', { class: 'card studio' },
-      h('div', null, colorWheel({ color: L.color, onChange: (col) => { L.color = col; if (L.effect === 'Off') L.effect = 'Static'; ctx.save(); apply(); ctx.refresh(); } })),
+      h('div', null, colorWheel({ color: L.color, onChange: (col) => { L.color = col; if (L.effect === 'Off') { L.effect = 'Static'; renderFx(); } ctx.save(); apply(); ctx.refresh(); } })),
       stage,
       h('div', { class: 'sliders-pair' },
         vbar({ label: 'Brightness', value: L.brightness, min: 5, onInput: (v) => { L.brightness = v; ctx.save(); apply(); } }),
         vbar({ label: 'Animation\nSpeed', value: L.speed, onInput: (v) => { L.speed = v; ctx.save(); apply(); } }))),
     h('div', { class: 'row', style: { justifyContent: 'center', margin: '14px 0' } },
-      h('div', { class: 'card', style: { padding: '6px', borderRadius: '999px' } },
-        chips(LIGHT_EFFECTS, L.effect, (e) => { L.effect = e; ctx.save(); apply(); ctx.refresh(); },
-          { Static: I.sun, Breathing: I.wave, Spectrum: I.cycle, Wave: I.bars, Reactive: I.spark, Off: I.off }))),
-    h('div', { class: 'card' },
+      h('div', { class: 'card', style: { padding: '6px', borderRadius: '999px' } }, fxBox)),
+    perKey,
+    h('div', { class: 'card', style: { marginTop: perKey ? '14px' : 0 } },
       h('div', { class: 'card-head' }, h('h2', null, 'Lighting zones')),
       h('div', { class: 'row wrap', style: { gap: '22px' } }, zones.map((z) =>
         h('div', { class: 'row' }, h('span', null, z), toggle(L.zones[z] !== false, (v) => { L.zones[z] = v; ctx.save(); }))))));
@@ -607,15 +780,27 @@ Pages.macros = (ctx) => {
 /* ================= All devices ================= */
 Pages.devices = (ctx) => {
   const { all, scan } = App.devices();
-  const BR = [['', 'Not mine'], ['bloody', 'Bloody'], ['redragon', 'Redragon'], ['ewadn', 'Ewadn']];
+  const BR = [['', 'No brand'], ['bloody', 'Bloody'], ['redragon', 'Redragon'], ['ewadn', 'Ewadn']];
   const TY = [['mouse', 'Mouse'], ['keyboard', 'Keyboard'], ['headset', 'Headset'], ['other', 'Other']];
   const sel = (opts, v, fn) => { const s = h('select', { onchange: () => fn(s.value) }, opts.map(([val, l]) => h('option', { value: val, selected: val === (v || '') }, l))); return s; };
+  const shownKeys = new Set(App.devices().ours.map((d) => d.key));
 
-  const rows = all.filter((d) => !d.manual).map((d) => h('div', { class: 'list-row', style: { gridTemplateColumns: '26px minmax(0,1fr) auto auto' } },
-    svg(typeIcon(d.type)),
-    h('div', null, h('div', { class: 'nm' }, d.name), h('div', { class: 'meta mono' }, `${d.vid || '—'}:${d.pid || '—'} · ${d.bus}${d.battery != null ? ` · battery ${d.battery}%` : ''}${d.confidence === 'confirmed' && !d.overridden ? ' · auto-detected' : ''}`)),
-    sel(BR, d.brand, (v) => { App.override(d.key, { brand: v || null, hidden: !v }); toast('Saved'); }),
-    sel(TY, d.type, (v) => { App.override(d.key, { type: v }); toast('Saved'); })));
+  const rows = all.filter((d) => !d.manual).map((d) => {
+    const meta = [
+      `${d.vid || '—'}:${d.pid || '—'}`,
+      d.bus === 'bluetooth' ? 'Bluetooth' : 'USB',
+      d.battery != null ? `battery ${d.battery}%` : null,
+      d.kinds && d.kinds.length > 1 ? `has ${d.kinds.join(' + ')} parts` : null,
+      d.names && d.names.length > 1 ? `also called ${d.names.filter((n) => n !== d.name).join(', ')}` : null,
+    ].filter(Boolean).join(' · ');
+    return h('div', { class: 'list-row', style: { gridTemplateColumns: '26px minmax(0,1fr) auto auto auto' } },
+      svg(typeIcon(d.type)),
+      h('div', null, h('div', { class: 'nm' }, d.name), h('div', { class: 'meta' }, meta)),
+      sel(BR, d.brand, (v) => { App.override(d.key, { brand: v || null }); toast('Saved'); }),
+      sel(TY, d.type, (v) => { App.override(d.key, { type: v }); toast('Saved'); }),
+      h('span', { class: 'row', title: 'Show in My devices' }, h('span', { class: 'faint', style: { fontSize: '11.5px' } }, 'Show'),
+        toggle(shownKeys.has(d.key), (v) => { App.override(d.key, v ? { hidden: false, ...(d.type === 'other' ? { type: d.kinds[0] || 'other' } : {}) } : { hidden: true }); })));
+  });
 
   let mName, mType, mBrand;
   const manualRows = Store.state.manual.map((m) => h('div', { class: 'list-row' }, svg(typeIcon(m.type)),
@@ -670,9 +855,9 @@ Pages.settings = (ctx) => {
         setting('Device alerts', 'Notify when gear connects, disconnects or runs low', toggle(S.settings.notify, (v) => { S.settings.notify = v; Store.save(); })),
         rangeRow({ label: 'Low battery warning', min: 5, max: 50, step: 5, value: S.settings.lowBattery, fmt: (v) => `${v}%`, onInput: (v) => { S.settings.lowBattery = v; Store.save(); } })),
       h('div', { class: 'card stack' },
-        h('h2', null, 'Brands to detect'),
-        ...[['bloody', 'Bloody', 'A4Tech / Bloody gear, incl. the CM7.1 headset'], ['redragon', 'Redragon', 'Redragon mice, keyboards and headsets'], ['ewadn', 'Ewadn', 'Ewadn peripherals']].map(([id, nm, d]) =>
-          setting(nm, d, toggle(S.settings.brands[id] !== false, (v) => { S.settings.brands[id] = v; Store.save(); App.render(); }))))),
+        h('h2', null, 'Detection'),
+        setting('Only Bloody, Redragon and Ewadn', 'Off: every mouse, keyboard and headset Windows finds is listed', toggle(S.settings.onlyBrands, (v) => { S.settings.onlyBrands = v; Store.save(); App.render(); })),
+        h('div', { class: 'note' }, 'Names come from Device Manager, or from the device itself when Windows only has a generic name. Rename any device from its page.'))),
     h('div', { class: 'card', style: { marginTop: '14px' } },
       h('div', { class: 'card-head' }, h('h2', null, `Profile: ${Store.profile().name}`)),
       h('div', { class: 'row wrap' },

@@ -43,6 +43,17 @@ function lightDefault() {
   return { effect: 'Static', color: '#FF3B30', brightness: 100, speed: 50, zones: {} };
 }
 
+// Windows pointer speed 1..20 and the scaling each one applies (10 = 1x, no scaling).
+const WIN_SPEEDS = [1 / 32, 1 / 16, 1 / 8, 2 / 8, 3 / 8, 4 / 8, 5 / 8, 6 / 8, 7 / 8, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5];
+
+// Pointer speed that best matches wanted DPI on a mouse whose sensor runs at baseDpi.
+function speedForDpi(dpi, baseDpi) {
+  const want = dpi / baseDpi;
+  let best = 0;
+  WIN_SPEEDS.forEach((m, i) => { if (Math.abs(Math.log(m / want)) < Math.abs(Math.log(WIN_SPEEDS[best] / want))) best = i; });
+  return { speed: best + 1, factor: WIN_SPEEDS[best], effective: Math.round(baseDpi * WIN_SPEEDS[best]) };
+}
+
 function defaultConfig(type) {
   if (type === 'mouse') {
     return {
@@ -56,6 +67,10 @@ function defaultConfig(type) {
         ],
         active: 2,
       },
+      // The DPI the mouse itself runs at. Stages are applied by scaling the Windows
+      // pointer speed relative to this, so a stage equal to it means "no scaling".
+      baseDpi: 1600,
+      windowsSpeed: true,
       poll: 1000,
       liftoff: '2 mm',
       angleSnap: false,
@@ -65,7 +80,7 @@ function defaultConfig(type) {
     };
   }
   if (type === 'keyboard') {
-    return { remap: {}, winLock: false, nkro: true, light: lightDefault() };
+    return { remap: {}, winLock: false, nkro: true, light: { ...lightDefault(), keys: {} } };
   }
   if (type === 'headset') {
     return {
@@ -107,7 +122,7 @@ function defaultState() {
         ],
       },
     ],
-    settings: { lowBattery: 20, notify: true, brands: { bloody: true, redragon: true, ewadn: true } },
+    settings: { lowBattery: 20, notify: true, onlyBrands: false },
   };
 }
 
@@ -132,6 +147,11 @@ const Store = {
     const cur = p.config[device.key];
     if (!cur || cur.__type !== device.type) {
       p.config[device.key] = { __type: device.type, ...defaultConfig(device.type) };
+    } else {
+      // Fill in settings added in newer versions without touching what the user set.
+      const def = defaultConfig(device.type);
+      for (const [k, v] of Object.entries(def)) if (!(k in cur)) cur[k] = v;
+      if (def.light && cur.light) for (const [k, v] of Object.entries(def.light)) if (!(k in cur.light)) cur.light[k] = v;
     }
     return p.config[device.key];
   },
