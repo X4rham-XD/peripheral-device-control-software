@@ -40,6 +40,11 @@
     },
     "portable": {
       "artifactName": "BloodyControl-${version}-portable.exe"
-    }
+    },
+    "artifactName": "BloodyControl-${version}-win-${arch}.${ext}"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/X4rham-XD/peripheral-device-control-software.git"
   }
 }
