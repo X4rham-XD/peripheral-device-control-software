@@ -137,7 +137,13 @@ const Store = {
   },
   save() {
     clearTimeout(this._t);
-    this._t = setTimeout(() => localStorage.setItem(STORE_KEY, JSON.stringify(this.state)), 150);
+    this._t = setTimeout(() => this.flush(), 150);
+  },
+  // Writes a pending save now (before the window closes).
+  flush() {
+    clearTimeout(this._t);
+    this._t = null;
+    if (this.state) localStorage.setItem(STORE_KEY, JSON.stringify(this.state));
   },
   profile() {
     return this.state.profiles[this.state.activeProfile] || this.state.profiles[0];

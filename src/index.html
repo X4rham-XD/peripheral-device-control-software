@@ -2,7 +2,6 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
   <title>Bloody Control</title>
   <link rel="icon" href="assets/icon.png" />
   <link rel="stylesheet" href="styles.css" />
@@ -18,11 +17,11 @@
     <!-- Main window -->
     <section class="window">
       <aside class="sidebar">
-        <div class="lights">
+        <div class="lights" data-tauri-drag-region>
           <button class="light close" id="win-close" title="Close"></button>
           <button class="light min" id="win-min" title="Minimize"></button>
           <button class="light max" id="win-max" title="Maximize"></button>
-          <span class="drag-fill"></span>
+          <span class="drag-fill" data-tauri-drag-region></span>
         </div>
 
         <div class="brand" id="brand"></div>
@@ -46,12 +45,12 @@
       </aside>
 
       <div class="content">
-        <header class="titlebar">
+        <header class="titlebar" data-tauri-drag-region>
           <div class="title-text">
             <div class="crumbs" id="crumbs"></div>
             <div class="conn" id="conn-line"></div>
           </div>
-          <span class="drag-fill"></span>
+          <span class="drag-fill" data-tauri-drag-region></span>
           <button class="btn" id="apply-btn" title="Scan for devices now">Scan devices</button>
         </header>
         <main id="page" class="page"></main>
@@ -64,6 +63,8 @@
 
   <div id="toast"></div>
 
+  <script src="detect.js"></script>
+  <script src="host.js"></script>
   <script src="data.js"></script>
   <script src="ui.js"></script>
   <script src="pages.js"></script>

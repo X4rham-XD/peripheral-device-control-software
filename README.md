@@ -6,22 +6,28 @@ Control center for Bloody, Redragon and Ewadn mice, keyboards and headsets.
 
 ## Run it on Windows
 
-**Easiest:** download `BloodyControl-<version>-portable.exe` from the [Releases page](https://github.com/X4rham-XD/peripheral-device-control-software/releases) and double-click it. Nothing to install.
-Windows SmartScreen may warn because the app isn't code-signed: click **More info → Run anyway**.
+**Easiest:** from the [Releases page](https://github.com/X4rham-XD/peripheral-device-control-software/releases) download either:
 
-**From source:** install Node.js, then in this folder run:
+- `BloodyControl-<version>-setup.exe`: installs the app for your Windows user, with a Start menu entry.
+- `BloodyControl-<version>-portable.exe`: a single file. Double-click it, nothing to install.
+
+Windows SmartScreen may warn because the app isn't code-signed: click **More info → Run anyway**.
+The app uses Microsoft Edge WebView2, which Windows 10 and 11 normally already have. The installer adds it if it is missing.
+
+**From source:** the app is written in Rust with [Tauri](https://tauri.app). Install [Rust](https://rustup.rs) and Node.js, then in this folder run:
 
 ```
 npm install
 npm start
 ```
 
-To rebuild the Windows exe: `npm run dist` (output in `dist/`).
+To build the Windows app: `npm run dist` (output in `src-tauri/target/release/`).
+Tests: `npm test` (interface) and `npm run test:rust` (Rust side).
 
 ## Publishing a release
 
-1. Set the new `version` in `package.json` and, optionally, write `release-notes/v<version>.md`.
-2. On GitHub open **Actions → Release → Run workflow**. It tests, builds on Windows and publishes the exe, zip and checksums as release `v<version>`.
+1. Set the new `version` in `package.json`, `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` (the workflow stops if they differ) and, optionally, write `release-notes/v<version>.md`.
+2. On GitHub open **Actions → Release → Run workflow**. It tests, builds on Windows and publishes the installer, the portable exe and checksums as release `v<version>`.
 
 ## How detection works
 
@@ -67,10 +73,20 @@ Not yet written into the devices: Bloody and Redragon use closed USB protocols, 
 
 ## Files
 
-- `main.js`: window, Windows device scan, notifications, background downloads
-- `lib/models.js`: exact-model lookup by USB ID
-- `lib/lighting.js`: real lighting through OpenRGB's SDK server
-- `data/models.json`: USB IDs of devices OpenRGB can light. Rebuild it with `node tools/build-models.js <OpenRGB checkout>`
+The Rust side, in `src-tauri/src`:
+
+- `lib.rs`: window, commands for the interface, background scans and downloads
+- `scan.rs`: Windows device scan (PowerShell `Get-PnpDevice`, run hidden)
+- `mouse.rs`: pointer speed and acceleration through the Windows API
+- `models.rs`: exact-model lookup by USB ID
+- `openrgb.rs`: OpenRGB SDK network protocol
+- `lighting.rs`: which effects a device has, and sending them through OpenRGB
+- `src-tauri/tests`: Rust tests, including a stand-in OpenRGB server
+
+The interface, in `src` (HTML, CSS and JavaScript, shown in WebView2):
+
+- `src/host.js`: connects the interface to the Rust side
+- `data/models.json`: USB IDs of devices OpenRGB can light, built into the app (a newer copy is fetched weekly). Rebuild it with `node tools/build-models.js <OpenRGB checkout>`
 - `src/detect.js`: brand and device-type detection
 - `src/data.js`: settings, presets, saving
 - `src/ui.js`: widgets, device drawings and the animated logo

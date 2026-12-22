@@ -954,10 +954,16 @@ Pages.settings = (ctx) => {
         h('button', { class: 'btn', onclick: async () => {
           const n = await App.ask('Rename profile', Store.profile().name); if (n) { Store.profile().name = n; Store.save(); App.render(); }
         } }, 'Rename'),
-        h('button', { class: 'btn', onclick: () => {
+        h('button', { class: 'btn', onclick: async () => {
           const p = Store.profile();
-          const blob = new Blob([JSON.stringify({ name: p.name, config: p.config, macros: S.macros }, null, 2)], { type: 'application/json' });
-          const a = h('a', { href: URL.createObjectURL(blob), download: `${p.name.replace(/[^\w-]+/g, '_')}.bloody.json` });
+          const text = JSON.stringify({ name: p.name, config: p.config, macros: S.macros }, null, 2);
+          const file = `${p.name.replace(/[^\w-]+/g, '_')}.bloody.json`;
+          if (window.host && window.host.saveExport) {
+            try { toast(`Saved to ${await window.host.saveExport(file, text)}`); } catch (e) { toast(`Export failed: ${e.message || e}`); }
+            return;
+          }
+          const blob = new Blob([text], { type: 'application/json' });
+          const a = h('a', { href: URL.createObjectURL(blob), download: file });
           document.body.append(a); a.click(); a.remove();
         } }, svg(I.download), 'Export'),
         h('button', { class: 'btn', onclick: () => fileIn.click() }, svg(I.upload), 'Import'), fileIn,

@@ -1,7 +1,7 @@
 name: Release
 
-# Run by hand from the Actions tab: builds the Windows app and publishes a
-# GitHub release tagged v<version from package.json>.
+# Run by hand from the Actions tab: builds the Windows app (Rust, Tauri) and
+# publishes a GitHub release tagged v<version>.
 on:
   workflow_dispatch:
 
@@ -19,27 +19,45 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
       - name: Install
         run: npm ci
-
-      - name: Test
-        run: npm test
 
       - name: Read version
         id: ver
         shell: pwsh
         run: |
           $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $t = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $c = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($v -ne $t -or $v -ne $c) { throw "Version mismatch: package.json $v, tauri.conf.json $t, Cargo.toml $c" }
           "version=$v" >> $env:GITHUB_OUTPUT
           if (Test-Path "release-notes/v$v.md") { "notes=release-notes/v$v.md" >> $env:GITHUB_OUTPUT }
 
-      - name: Build Windows exe and zip
-        run: npx electron-builder --win --publish never
+      - name: Test
+        run: |
+          npm test
+          cargo test --manifest-path src-tauri/Cargo.toml
 
-      - name: Checksums
+      - name: Build
+        run: npx tauri build
+
+      - name: Collect files
         shell: pwsh
         run: |
-          Get-ChildItem dist -File | Where-Object { $_.Extension -in '.exe', '.zip' } |
+          $v = "${{ steps.ver.outputs.version }}"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $setup = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw "Installer not found" }
+          Copy-Item $setup.FullName "dist/BloodyControl-$v-setup.exe"
+          Copy-Item src-tauri/target/release/bloody-control.exe "dist/BloodyControl-$v-portable.exe"
+          Get-ChildItem dist -File -Filter *.exe |
             ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
             Set-Content dist/SHA256SUMS.txt -Encoding ascii
           Get-Content dist/SHA256SUMS.txt
@@ -52,7 +70,7 @@ jobs:
           body_path: ${{ steps.ver.outputs.notes }}
           generate_release_notes: ${{ steps.ver.outputs.notes == '' }}
           files: |
+            dist/BloodyControl-${{ steps.ver.outputs.version }}-setup.exe
             dist/BloodyControl-${{ steps.ver.outputs.version }}-portable.exe
-            dist/BloodyControl-${{ steps.ver.outputs.version }}-win-x64.zip
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true

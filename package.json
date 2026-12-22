@@ -1,52 +1,16 @@
 {
   "name": "bloody-control",
   "productName": "Bloody Control",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "description": "Control center for Bloody mouse, keyboard and headset",
-  "main": "main.js",
   "scripts": {
-    "start": "electron .",
-    "dist": "electron-builder --win",
-    "test": "node test/detect.test.js && node test/models.test.js && node test/lighting.test.js"
-  },
-  "dependencies": {
-    "openrgb-sdk": "0.6.0"
+    "start": "tauri dev",
+    "dist": "tauri build",
+    "test": "node test/detect.test.js && node test/host.test.js",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml"
   },
   "devDependencies": {
-    "electron": "^33.0.0",
-    "electron-builder": "^25.1.8"
-  },
-  "build": {
-    "appId": "local.bloody.control",
-    "productName": "Bloody Control",
-    "files": [
-      "main.js",
-      "preload.js",
-      "lib/**/*",
-      "data/**/*",
-      "src/**/*"
-    ],
-    "win": {
-      "target": [
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "build/icon.ico"
-    },
-    "portable": {
-      "artifactName": "BloodyControl-${version}-portable.exe"
-    },
-    "artifactName": "BloodyControl-${version}-win-${arch}.${ext}"
+    "@tauri-apps/cli": "^2.0.0"
   },
   "repository": {
     "type": "git",
