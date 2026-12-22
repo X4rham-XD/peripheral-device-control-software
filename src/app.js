@@ -1,6 +1,8 @@
 // Navigation, device list, right-hand panel and live scan handling.
 
 const BRAND_NAMES = { bloody: 'Bloody', redragon: 'Redragon', ewadn: 'Ewadn' };
+const BRAND_RE = { bloody: /bloody|a4\s?tech/i, redragon: /redragon/i, ewadn: /e-?we?-?adn/i };
+const brandIn = (text) => Object.keys(BRAND_RE).find((b) => BRAND_RE[b].test(text || '')) || null;
 const TYPE_WORDS = {
   mouse: 'dpi sensitivity polling buttons macro lighting rgb',
   keyboard: 'keys remap assign macro lighting rgb',
@@ -13,6 +15,8 @@ const App = {
   scan: { supported: !!window.host, devices: [], error: null, at: 0 },
   seenOnline: null,     // keys online at the last scan, for connect / disconnect alerts
   lowAlerted: {},
+  models: {},          // USB ID -> model found online / in the model list
+  rgb: { state: 'idle', devices: [] }, // the OpenRGB lighting engine
 
   init() {
     Store.load();
@@ -25,7 +29,7 @@ const App = {
     document.getElementById('search').addEventListener('input', () => this.renderNav());
     document.getElementById('profile-select').addEventListener('change', (e) => {
       Store.state.activeProfile = Number(e.target.value); Store.save();
-      toast(`Profile: ${Store.profile().name}`); this.render();
+      toast(`Profile: ${Store.profile().name}`); this.render(); this.syncLights(true);
     });
     document.getElementById('profile-add').onclick = async () => {
       const name = await this.ask('New profile name', `Profile ${Store.state.profiles.length + 1}`);
@@ -37,19 +41,73 @@ const App = {
     if (window.host) {
       window.host.onDevices((scan) => this.onScan(scan));
       window.host.lastScan().then((s) => s && s.at && this.onScan(s));
+      if (window.host.onModels) window.host.onModels(() => { this.models = {}; this.lookupModels(); });
+      if (window.host.rgbStatus) {
+        window.host.onRgb((st) => this.onRgb(st));
+        window.host.rgbStatus().then((st) => this.onRgb(st));
+      }
     }
     this.render();
   },
 
+  // Exact model names for the USB IDs seen, looked up in the background.
+  async lookupModels() {
+    if (!window.host || !window.host.lookupModels) return;
+    const keys = [...new Set((this.scan.devices || []).map((d) => d.key))].filter((k) => /^[0-9A-F]{4}:[0-9A-F]{4}$/.test(k) && !(k in this.models));
+    if (!keys.length) return;
+    const found = await window.host.lookupModels(keys);
+    for (const k of keys) this.models[k] = found[k] || null;
+    this.refreshLive();
+  },
+
+  onRgb(st) {
+    if (!st) return;
+    this.rgb = st;
+    this.refreshLive();
+    this.syncLights();
+  },
+
+  // Sends the saved lighting to devices that just became controllable (and after a profile switch).
+  syncedLights: {},
+  syncLights(all = false) {
+    if (typeof RgbSend === 'undefined') return;
+    for (const d of this.devices().ours) {
+      const live = d.lights.live;
+      if (!live) continue;
+      const tag = `${live.index}:${live.name}`;
+      if (!all && this.syncedLights[d.key] === tag) continue;
+      this.syncedLights[d.key] = tag;
+      const L = Store.config(d).light;
+      if (live.effects.includes(L.effect)) RgbSend.send(d, L, { now: true, quiet: true });
+    }
+  },
+
+  // Re-draws what depends on device names / lighting, without leaving the page.
+  refreshLive() {
+    this.renderNav(); this.renderCC(); this.renderTitle();
+    if (this.view.page !== 'device' || !(document.activeElement && document.activeElement.closest && document.activeElement.closest('#page input, #page select'))) this.renderPage();
+  },
+
+  // The OpenRGB device that is this Windows device: same USB ID, else same model name.
+  rgbFor(d, model, taken) {
+    const list = (this.rgb && this.rgb.devices) || [];
+    const free = list.filter((x) => !taken.has(x.index));
+    let hit = free.find((x) => x.key && x.key === d.key);
+    if (!hit && model) hit = free.find((x) => !x.key && model.models.some((n) => n.toLowerCase() === x.name.toLowerCase()));
+    if (hit) taken.add(hit.index);
+    return hit || null;
+  },
+
   onScan(scan) {
     this.scan = scan;
+    this.lookupModels();
     const { ours } = this.devices();
     const online = new Set(ours.filter((d) => d.online).map((d) => d.key));
     const S = Store.state;
-    for (const d of ours) if (d.online && !d.manual) S.known[d.key] = { name: d.name, type: d.type, brand: d.brand };
+    for (const d of ours) if (d.online && !d.manual) S.known[d.key] = { name: d.name, type: d.type, brand: d.brand, lights: d.lights.has };
     if (this.seenOnline) {
       for (const d of ours) {
-        if (d.online && !this.seenOnline.has(d.key)) this.alert(`${d.name} connected`, `${d.brandName} ${d.type} is ready.`);
+        if (d.online && !this.seenOnline.has(d.key)) this.alert(`${d.name} connected`, `${[d.brandName, d.type === 'other' ? 'device' : d.type].filter(Boolean).join(' ')} is ready.`);
         if (!d.online && this.seenOnline.has(d.key)) this.alert(`${d.name} disconnected`, 'Settings are kept for when it comes back.');
       }
     }
@@ -90,25 +148,44 @@ const App = {
     const S = Store.state;
     const onlyBrands = !!S.settings.onlyBrands;
     const PERIPHERAL = new Set(['mouse', 'keyboard', 'headset']);
+    const taken = new Set();
     const scanned = (this.scan.devices || []).map((d) => {
-      const o = S.overrides[d.key];
-      const sure = d.confidence === 'confirmed';
+      const o = S.overrides[d.key] || null;
+      const m = this.models[d.key] || null;
+      const live = this.rgbFor(d, m, taken);
+      // Exact model: what the lighting engine reports, else the model list / USB ID database.
+      const model = (live && live.name) || (m && m.model) || null;
+      const modelBrand = brandIn(`${model || ''} ${live ? live.vendor : ''}`);
+      const sure = d.confidence === 'confirmed' || !!modelBrand;
       // A brand guessed only from the chip maker is not shown as fact until the user confirms it.
-      const brand = o && 'brand' in o ? o.brand : sure ? d.brand : null;
+      const brand = o && 'brand' in o ? o.brand : d.confidence === 'confirmed' ? d.brand : modelBrand || null;
+      const fallbackType = d.type === 'other' && m && m.type ? m.type : d.type;
+      // Lights: on when the lighting engine controls it or the model list says it has RGB.
+      const knownLights = live ? live.effects.length > 0 : !!(m && m.rgb);
+      const hasLights = o && typeof o.lights === 'boolean' ? o.lights : knownLights;
       return {
         ...d,
         guess: !sure && !(o && 'brand' in o) ? d.brand : null,
         brand,
         brandName: BRAND_NAMES[brand] || null,
-        type: (o && o.type) || d.type,
-        name: (o && o.name) || d.name,
+        type: (o && o.type) || (live && live.type !== 'other' ? live.type : fallbackType),
+        name: (o && o.name) || model || d.name,
+        model,
+        models: live ? [live.name] : m ? m.models : [],
+        modelSource: live ? 'OpenRGB' : m && m.model ? m.source : null,
+        vendorName: (live && live.vendor) || (m && m.vendor) || null,
         originalName: d.name,
+        lights: { has: hasLights, known: knownLights, live: live && live.effects.length ? live : null, listed: !!(m && m.rgb) },
         overridden: !!o,
         hidden: !!(o && o.hidden),
         online: true,
       };
     });
-    const manual = S.manual.map((m) => ({ ...m, brandName: BRAND_NAMES[m.brand], manual: true, online: true, bus: 'manual', battery: null, confidence: 'confirmed' }));
+    const manual = S.manual.map((m) => {
+      const o = S.overrides[m.key] || {};
+      return { ...m, brandName: BRAND_NAMES[m.brand], manual: true, online: true, bus: 'manual', battery: null, confidence: 'confirmed',
+        lights: { has: o.lights === true, known: false, live: null, listed: false } };
+    });
     const all = [...scanned, ...manual];
     const shown = (d) => {
       if (d.hidden) return false;
@@ -124,7 +201,8 @@ const App = {
         if (ours.some((d) => d.key === key)) continue;
         const o = S.overrides[key] || {};
         if (o.hidden || (onlyBrands && !k.brand)) continue;
-        ours.push({ key, ...k, name: o.name || k.name, type: o.type || k.type, brandName: BRAND_NAMES[k.brand], online: false, bus: 'usb', battery: null });
+        ours.push({ key, ...k, name: o.name || k.name, type: o.type || k.type, brandName: BRAND_NAMES[k.brand], online: false, bus: 'usb', battery: null,
+          lights: { has: typeof o.lights === 'boolean' ? o.lights : !!k.lights, known: false, live: null, listed: false } });
       }
     }
     const order = { mouse: 0, keyboard: 1, headset: 2, other: 3 };
@@ -253,7 +331,7 @@ const App = {
       bell,
       h('button', { class: 'icon-btn', title: 'Settings', onclick: () => this.go({ page: 'settings' }) }, svg(I.gear))));
 
-    if (cur) {
+    if (cur && cur.lights && cur.lights.has) {
       const L = Store.config(cur).light;
       const col = L.effect === 'Off' ? '#4a1a1a' : L.color;
       kids.push(h('button', { class: 'cc-box active-mode', style: { '--c': col, textAlign: 'left' }, onclick: () => this.go({ page: 'device', key: cur.key, tab: 'lighting' }) },

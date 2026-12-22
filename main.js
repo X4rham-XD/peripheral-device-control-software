@@ -1,7 +1,22 @@
-const { app, BrowserWindow, ipcMain, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, Notification, net } = require('electron');
 const { execFile } = require('child_process');
 const path = require('path');
 const { classify } = require('./src/detect.js');
+const { Models } = require('./lib/models.js');
+const { Lighting } = require('./lib/lighting.js');
+
+// Background downloads (no window): model lists and the OpenRGB lighting engine.
+async function download(url, { timeout = 30000 } = {}) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeout);
+  try {
+    const r = await net.fetch(url, { signal: ctl.signal, headers: { 'User-Agent': 'BloodyControl' } });
+    if (!r.ok) throw new Error(`${new URL(url).host} answered ${r.status}`);
+    return Buffer.from(await r.arrayBuffer());
+  } finally { clearTimeout(t); }
+}
+let models = null;
+let lighting = null;
 
 let win;
 let lastScan = { supported: process.platform === 'win32', devices: [], error: null, at: 0 };
@@ -133,10 +148,42 @@ ipcMain.handle('app:notify', (_e, title, body) => {
   if (Notification.isSupported()) new Notification({ title, body }).show();
 });
 
+ipcMain.handle('models:lookup', (_e, keys) => (models ? models.lookupAll(Array.isArray(keys) ? keys.slice(0, 200) : []) : {}));
+ipcMain.handle('models:refresh', async () => {
+  const r = await models.refresh(true);
+  return r;
+});
+ipcMain.handle('rgb:status', () => lighting.status());
+ipcMain.handle('rgb:connect', (_e, opts) => lighting.connect(opts || {}).catch((e) => ({ ...lighting.status(), error: e.message })));
+ipcMain.handle('rgb:rescan', () => lighting.rescan().catch((e) => ({ ...lighting.status(), error: e.message })));
+ipcMain.handle('rgb:install', async () => {
+  const st = await lighting.install().catch(() => lighting.status());
+  lighting.onChange(lighting.status());
+  return st;
+});
+ipcMain.handle('rgb:apply', (_e, index, spec) => lighting.apply(index, spec || {}).catch((e) => ({ error: e.message })));
+
 app.whenReady().then(() => {
+  const data = app.getPath('userData');
+  models = new Models({
+    cacheDir: path.join(data, 'cache'),
+    bundled: path.join(__dirname, 'data', 'models.json'),
+    fetchText: async (url) => (await download(url)).toString('utf8'),
+  });
+  // Weekly refresh of the model lists; tell the window when new names arrive.
+  models.refresh().then((r) => { if (r.updated && win) win.webContents.send('models:updated'); });
+  lighting = new Lighting({
+    dir: path.join(data, 'openrgb'),
+    fetchBuffer: (url) => download(url, { timeout: 600000 }),
+    Client: require('openrgb-sdk').Client,
+    onChange: (st) => { if (win && !win.isDestroyed()) win.webContents.send('rgb:update', st); },
+  });
+  // Connect to OpenRGB if it is already running or was installed from the app.
+  lighting.connect({ start: true }).then((st) => { if (win) win.webContents.send('rgb:update', st); });
   createWindow();
   runScan();
   // Re-scan every few seconds so plugging / unplugging shows up on its own.
   setInterval(runScan, 5000);
 });
 app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => { if (lighting) lighting.stop(); });

@@ -1,9 +1,9 @@
 // Page renderers. Each returns a DOM element. `ctx` = { device, cfg, save, refresh, go }.
 
 const NOT_WRITTEN_NOTE = {
-  mouse: 'DPI stages and acceleration work now, through Windows. Polling rate, lift-off, buttons and lighting are saved here; sending them into the mouse needs its maker\'s protocol.',
-  keyboard: 'Saved in Bloody Control. Sending key assignments and colours into the keyboard needs its maker\'s protocol.',
-  headset: 'The EQ preview plays inside this app. Sending EQ, surround and lighting into the headset needs its maker\'s protocol.',
+  mouse: 'DPI stages and acceleration work through Windows. Lighting works through OpenRGB on supported models. Polling rate, lift-off and buttons are saved here; sending them into the mouse needs its maker\'s protocol.',
+  keyboard: 'Lighting works through OpenRGB on supported models. Key assignments are saved here; sending them into the keyboard needs its maker\'s protocol.',
+  headset: 'The EQ preview plays inside this app. Lighting works through OpenRGB on supported models. Sending EQ and surround into the headset needs its maker\'s protocol.',
   other: 'Saved in Bloody Control.',
 };
 
@@ -114,7 +114,8 @@ Pages.device = (ctx) => {
     keyboard: [{ id: 'keys', label: 'Key Assign' }, { id: 'lighting', label: 'Lighting' }],
     headset: [{ id: 'equalizer', label: 'Equalizer' }, { id: 'audio', label: 'Audio & Surround' }, { id: 'lighting', label: 'Lighting' }],
     other: [{ id: 'lighting', label: 'Lighting' }],
-  }[d.type];
+  }[d.type].filter((t) => t.id !== 'lighting' || d.lights.has);
+  if (!list.length) list.push({ id: 'about', label: 'About' });
   const tab = list.some((t) => t.id === ctx.tab) ? ctx.tab : list[0].id;
   const body = (DeviceTabs[tab])(ctx);
   // Name and type can be corrected here when Windows only gives a generic one.
@@ -126,15 +127,37 @@ Pages.device = (ctx) => {
     const n = await App.ask('Device name', d.name);
     if (n && n !== d.name) { App.override(d.key, { name: n }); toast('Renamed'); }
   } }, 'Rename');
-  const orig = d.originalName && d.originalName !== d.name ? h('span', { class: 'faint', style: { fontSize: '11.5px' } }, `Windows name: ${d.originalName}`) : null;
+  // Lights: found automatically, or set by hand when the guess is wrong.
+  const o = Store.state.overrides[d.key] || {};
+  const lightSel = h('select', { title: 'Does this device have RGB lights?', onchange: () => {
+    const v = lightSel.value;
+    App.override(d.key, { lights: v === 'yes' ? true : v === 'no' ? false : undefined });
+    toast(v === 'auto' ? 'Lights: detected automatically' : v === 'yes' ? 'Lighting tab turned on' : 'Lighting tab turned off');
+  } }, [['auto', `Auto (${d.lights.known ? 'has lights' : 'none found'})`], ['yes', 'Has lights'], ['no', 'No lights']]
+    .map(([v, l]) => h('option', { value: v, selected: v === (o.lights === true ? 'yes' : o.lights === false ? 'no' : 'auto') }, l)));
+  const info = [
+    d.model && d.model === d.name && d.modelSource ? `Model from ${d.modelSource}` : d.model && d.model !== d.name ? `Model: ${d.model}` : null,
+    d.originalName && d.originalName !== d.name ? `Windows name: ${d.originalName}` : null,
+    d.models && d.models.length > 1 ? `Same USB ID as: ${d.models.slice(1, 4).join(', ')}` : null,
+  ].filter(Boolean);
   return h('div', null,
-    h('div', { class: 'row between wrap', style: { marginBottom: '16px' } },
+    h('div', { class: 'row between wrap', style: { marginBottom: '16px', gap: '10px' } },
       h('div', { style: { marginBottom: '-16px' } }, tabs(list, tab, (t) => ctx.go({ page: 'device', key: d.key, tab: t }))),
-      h('div', { class: 'row' }, orig, d.manual ? null : rename, d.manual ? null : h('span', { class: 'row' }, h('span', { class: 'muted' }, 'Type'), typeSel))),
+      h('div', { class: 'row wrap', style: { gap: '8px' } },
+        info.length ? h('span', { class: 'faint', style: { fontSize: '11.5px', maxWidth: '360px', textAlign: 'right' } }, info.join(' · ')) : null,
+        d.manual ? null : rename,
+        h('span', { class: 'row' }, h('span', { class: 'muted' }, 'Lights'), lightSel),
+        d.manual ? null : h('span', { class: 'row' }, h('span', { class: 'muted' }, 'Type'), typeSel))),
     body, footNote(d.type));
 };
 
 const DeviceTabs = {};
+
+DeviceTabs.about = (ctx) => {
+  const d = ctx.device;
+  return h('div', null, head(d.name, 'Nothing to set up on this device yet'),
+    h('div', { class: 'card' }, h('div', { class: 'note' }, 'If it has RGB lights, set Lights to "Has lights" above.')));
+};
 
 /* ---------- Mouse: performance ---------- */
 // Applies the active DPI stage through the Windows pointer speed. Debounced: each call
@@ -543,13 +566,68 @@ DeviceTabs.audio = (ctx) => {
 };
 
 /* ---------- Lighting (all devices) ---------- */
+// Sends lighting to the device through OpenRGB. Debounced so a slider drag sends
+// its last value, and only the newest setting per device is ever sent.
+const RgbSend = {
+  timers: {}, last: {},
+  send(d, L, { now = false, quiet = false } = {}) {
+    const live = d.lights && d.lights.live;
+    if (!live || !window.host || !window.host.rgbApply) return false;
+    clearTimeout(this.timers[d.key]);
+    const go = async () => {
+      const spec = { effect: L.effect, color: L.color, brightness: L.brightness, speed: L.speed, keys: L.keys || {}, zones: L.zones || {} };
+      const r = await window.host.rgbApply(live.index, spec);
+      if (r && r.error) toast(`Lighting: ${r.error}`);
+      else if (!quiet) this.last[d.key] = Date.now();
+    };
+    if (now) go(); else this.timers[d.key] = setTimeout(go, 120);
+    return true;
+  },
+};
+
+// Explains what happens to lighting changes, and turns on the lighting engine.
+function lightingStatus(d) {
+  const st = App.rgb || {};
+  const live = d.lights.live;
+  const card = (title, text, ...actions) => h('div', { class: 'card', style: { marginBottom: '14px' } },
+    h('div', { class: 'row between wrap', style: { gap: '12px' } },
+      h('div', { style: { flex: 1, minWidth: '240px' } }, h('h2', null, title), h('div', { class: 'note', style: { marginTop: '4px' } }, text)),
+      h('div', { class: 'row' }, ...actions)));
+  if (live) {
+    return h('div', { class: 'row', style: { gap: '8px', margin: '-4px 0 14px' } },
+      h('span', { class: 'live-dot' }), h('span', { class: 'muted', style: { fontSize: '12.5px' } }, `Live: changes go straight to the ${d.type === 'other' ? 'device' : d.type}, through OpenRGB (${live.name})`));
+  }
+  if (!window.host || !window.host.rgbStatus) return card('Preview only', 'Lighting control runs in the Windows app.');
+  if (st.state === 'installing') return card('Setting up the lighting engine…', st.progress || 'Downloading OpenRGB in the background.');
+  if (st.state === 'connecting') return card('Connecting to the lighting engine…', 'OpenRGB is looking for your devices. This can take half a minute the first time.');
+  const turnOn = h('button', { class: 'btn primary', onclick: async () => {
+    turnOn.disabled = true;
+    toast(st.installed ? 'Starting the lighting engine…' : 'Downloading OpenRGB…');
+    App.onRgb({ ...st, state: st.installed ? 'connecting' : 'installing', progress: 'Downloading OpenRGB…' });
+    const r = await (st.installed ? window.host.rgbConnect({ start: true }) : window.host.rgbInstall());
+    App.onRgb(r);
+    if (r.error) toast(r.error);
+    else if (r.state === 'connected') toast(App.byKey(d.key) && App.byKey(d.key).lights.live ? 'Lighting is live' : `OpenRGB found ${r.devices.length} device${r.devices.length === 1 ? '' : 's'}, not this one`);
+  } }, st.installed ? 'Start lighting engine' : 'Turn on real lighting');
+  if (st.state === 'connected') {
+    const rescan = h('button', { class: 'btn', onclick: async () => { rescan.disabled = true; toast('Looking again…'); App.onRgb(await window.host.rgbRescan()); } }, 'Look again');
+    return card('This model is not controlled by OpenRGB',
+      `OpenRGB is running but does not control ${d.name}, so changes here are only saved. ${st.devices.length ? `It controls: ${st.devices.map((x) => x.name).join(', ')}.` : 'It found no lighting devices.'}`, rescan);
+  }
+  const why = d.lights.listed
+    ? `OpenRGB supports ${d.model || 'this model'}. Turn it on to change the lights for real. The app downloads the official OpenRGB build and runs it in the background, with no window.`
+    : `${d.model || d.name} is not in OpenRGB's list of supported devices, so the app probably cannot change its lights. You can still try: OpenRGB downloads in the background and runs with no window.`;
+  return card(st.state === 'error' ? 'The lighting engine did not start' : 'Changes are saved, not sent yet', st.state === 'error' && st.error ? `${st.error}` : why, turnOn);
+}
+
 DeviceTabs.lighting = (ctx) => {
   const d = ctx.device, L = ctx.cfg.light;
+  const live = d.lights.live;
   const stage = h('div', { class: 'stage-art' }, h('div', { class: 'halo' }));
   const artBox = h('div', { html: artFor(d.type), style: { display: 'contents' } });
   stage.append(artBox);
   let cycle = null;
-  const apply = () => {
+  const apply = (send = true) => {
     clearInterval(cycle);
     stage.className = 'stage-art fx-' + L.effect.toLowerCase();
     stage.style.setProperty('--b', (L.brightness / 100).toFixed(2));
@@ -564,11 +642,15 @@ DeviceTabs.lighting = (ctx) => {
       }, 40);
     }
     stage.querySelectorAll('.led').forEach((n) => { n.style.opacity = L.effect === 'Static' || L.effect === 'Spectrum' ? L.brightness / 100 : ''; });
+    if (send) RgbSend.send(d, L);
   };
-  apply();
+  // On a live device, only the effects it really has are offered.
+  const baseEffects = d.type === 'keyboard' ? ['Static', 'Per-key', ...LIGHT_EFFECTS.slice(1)] : LIGHT_EFFECTS;
+  const effects = live ? baseEffects.filter((e) => live.effects.includes(e)) : baseEffects;
+  if (!effects.includes(L.effect)) { L.effect = effects[0]; ctx.save(); }
+  apply(false);
 
-  const zones = LIGHT_ZONES[d.type] || LIGHT_ZONES.other;
-  const effects = d.type === 'keyboard' ? ['Static', 'Per-key', ...LIGHT_EFFECTS.slice(1)] : LIGHT_EFFECTS;
+  const zones = live && live.zones.length ? live.zones : LIGHT_ZONES[d.type] || LIGHT_ZONES.other;
   const fxBox = h('div');
   const renderFx = () => fxBox.replaceChildren(chips(effects, L.effect, (e) => { L.effect = e; ctx.save(); apply(); ctx.refresh(); if (paintKeys) paintKeys(); },
     { Static: I.sun, 'Per-key': I.keyboard, Breathing: I.wave, Spectrum: I.cycle, Wave: I.bars, Reactive: I.spark, Off: I.off }));
@@ -577,7 +659,7 @@ DeviceTabs.lighting = (ctx) => {
   // Per-key colours (keyboards): paint keys with the colour picked on the wheel.
   let paintKeys = null;
   let perKey = null;
-  if (d.type === 'keyboard') {
+  if (d.type === 'keyboard' && effects.includes('Per-key')) {
     if (!L.keys) L.keys = {};
     let mode = 'Paint';
     let dragging = false;
@@ -585,8 +667,8 @@ DeviceTabs.lighting = (ctx) => {
       if (ev.type === 'pointerdown') dragging = true;
       else if (!dragging) return;
       if (mode === 'Erase') delete L.keys[code]; else L.keys[code] = L.color;
-      if (L.effect !== 'Per-key') { L.effect = 'Per-key'; renderFx(); apply(); ctx.refresh(); }
-      ctx.save(); paintKeys();
+      if (L.effect !== 'Per-key') { L.effect = 'Per-key'; renderFx(); ctx.refresh(); }
+      ctx.save(); paintKeys(); apply();
     });
     const stopDrag = () => { dragging = false; if (!document.body.contains(kb.el)) window.removeEventListener('pointerup', stopDrag); };
     window.addEventListener('pointerup', stopDrag);
@@ -622,13 +704,14 @@ DeviceTabs.lighting = (ctx) => {
           for (const k of keys()) L.keys[k] = L.color;
           L.effect = 'Per-key'; renderFx(); apply(); ctx.save(); ctx.refresh(); paintKeys(); toast(`${nm} → ${L.color}`);
         } }, nm)),
-        h('button', { class: 'btn small ghost', onclick: () => { L.keys = {}; ctx.save(); paintKeys(); toast('Per-key colours cleared'); } }, 'Clear')),
+        h('button', { class: 'btn small ghost', onclick: () => { L.keys = {}; ctx.save(); paintKeys(); apply(); toast('Per-key colours cleared'); } }, 'Clear')),
       h('div', { style: { overflowX: 'auto' } }, kb.el));
     paintKeys();
   }
 
   return h('div', null,
     head('RGB Lighting Studio', `Colours, effects and brightness for your ${d.type === 'other' ? 'device' : d.type}`),
+    lightingStatus(d),
     h('div', { class: 'card studio' },
       h('div', null, colorWheel({ color: L.color, onChange: (col) => { L.color = col; if (L.effect === 'Off') { L.effect = 'Static'; renderFx(); } ctx.save(); apply(); ctx.refresh(); } })),
       stage,
@@ -641,7 +724,7 @@ DeviceTabs.lighting = (ctx) => {
     h('div', { class: 'card', style: { marginTop: perKey ? '14px' : 0 } },
       h('div', { class: 'card-head' }, h('h2', null, 'Lighting zones')),
       h('div', { class: 'row wrap', style: { gap: '22px' } }, zones.map((z) =>
-        h('div', { class: 'row' }, h('span', null, z), toggle(L.zones[z] !== false, (v) => { L.zones[z] = v; ctx.save(); }))))));
+        h('div', { class: 'row' }, h('span', null, z), toggle(L.zones[z] !== false, (v) => { L.zones[z] = v; ctx.save(); apply(); }))))));
 };
 
 /* ================= Macros ================= */
@@ -857,7 +940,14 @@ Pages.settings = (ctx) => {
       h('div', { class: 'card stack' },
         h('h2', null, 'Detection'),
         setting('Only Bloody, Redragon and Ewadn', 'Off: every mouse, keyboard and headset Windows finds is listed', toggle(S.settings.onlyBrands, (v) => { S.settings.onlyBrands = v; Store.save(); App.render(); })),
-        h('div', { class: 'note' }, 'Names come from Device Manager, or from the device itself when Windows only has a generic name. Rename any device from its page.'))),
+        h('div', { class: 'note' }, 'Exact models are looked up in the background from OpenRGB\'s device list and the public USB ID database, refreshed weekly. Otherwise the name comes from Device Manager or the device itself. Rename any device from its page.'),
+        h('div', null, h('button', { class: 'btn small', disabled: !(window.host && window.host.refreshModels), onclick: async (e) => {
+          e.target.disabled = true; toast('Updating model lists…');
+          const r = await window.host.refreshModels();
+          e.target.disabled = false;
+          toast(r.failed.length ? `Could not update: ${r.failed[0]}` : 'Model lists updated');
+        } }, 'Update model lists now')))),
+    lightingEngineCard(),
     h('div', { class: 'card', style: { marginTop: '14px' } },
       h('div', { class: 'card-head' }, h('h2', null, `Profile: ${Store.profile().name}`)),
       h('div', { class: 'row wrap' },
@@ -878,6 +968,27 @@ Pages.settings = (ctx) => {
         h('span', { style: { flex: 1 } }),
         h('button', { class: 'btn ghost', onclick: () => { if (confirm('Reset every setting, profile and macro?')) { Store.reset(); App.render(); toast('Everything reset'); } } }, 'Reset everything'))));
 };
+
+function lightingEngineCard() {
+  const st = App.rgb || {};
+  const ok = st.state === 'connected';
+  const label = { connected: 'Running', connecting: 'Starting…', installing: 'Installing…', error: 'Did not start', idle: st.installed ? 'Installed, not running' : 'Not installed' }[st.state] || 'Not installed';
+  const btn = (text, fn, cls = 'btn small') => h('button', { class: cls, disabled: !(window.host && window.host.rgbStatus), onclick: async (e) => {
+    e.target.disabled = true; App.onRgb(await fn()); } }, text);
+  return h('div', { class: 'card', style: { marginTop: '14px' } },
+    h('div', { class: 'card-head' }, h('h2', null, 'Lighting engine (OpenRGB)'), h('span', { class: 'note' }, label)),
+    h('div', { class: 'note', style: { marginBottom: '10px' } },
+      'Real RGB control goes through OpenRGB, the open-source lighting tool that knows the protocols of many Redragon, Bloody and other devices. ',
+      'If OpenRGB is already running with its SDK server on, the app uses it. Otherwise "Install" downloads the official Windows build from codeberg.org and runs it in the background with no window.'),
+    ok ? h('div', { class: 'note', style: { marginBottom: '10px' } }, st.devices.length ? `Controls: ${st.devices.map((x) => x.name).join(', ')}` : 'No lighting devices found.') : null,
+    st.error ? h('div', { class: 'note', style: { marginBottom: '10px', color: '#ffb4ad' } }, st.error) : null,
+    st.sha256 ? h('div', { class: 'faint', style: { fontSize: '11px', marginBottom: '10px', wordBreak: 'break-all' } }, `OpenRGB ${st.version} · SHA-256 ${st.sha256}`) : null,
+    h('div', { class: 'row wrap' },
+      ok ? btn('Look for devices again', () => window.host.rgbRescan())
+        : st.installed ? btn('Start', () => window.host.rgbConnect({ start: true }), 'btn small primary')
+          : btn('Install OpenRGB', () => { App.onRgb({ ...st, state: 'installing', progress: 'Downloading OpenRGB…' }); return window.host.rgbInstall(); }, 'btn small primary'),
+      !ok && !st.installed ? btn('Connect to my OpenRGB', () => window.host.rgbConnect({ start: false })) : null));
+}
 
 /* ================= EQ preview audio ================= */
 // Plays a short generated loop (kick, bass, hats) through the current EQ.
