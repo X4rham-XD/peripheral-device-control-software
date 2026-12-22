@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
+  <title>Bloody Control</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Background from the Aura theme: red gradient + drifting blobs -->
+  <div class="blob" style="width:28rem;height:28rem;top:-70px;left:-60px;background:#FF453A"></div>
+  <div class="blob" style="width:32rem;height:32rem;bottom:-90px;right:8%;background:#7A1111;animation-delay:-6s"></div>
+  <div class="blob" style="width:24rem;height:24rem;top:34%;left:40%;background:#FF3B30;animation-delay:-11s"></div>
+  <div class="blob" style="width:20rem;height:20rem;bottom:15%;left:12%;background:#D70015;animation-delay:-3s"></div>
+
+  <div class="app">
+    <!-- Main window -->
+    <section class="window">
+      <aside class="sidebar">
+        <div class="lights">
+          <button class="light close" id="win-close" title="Close"></button>
+          <button class="light min" id="win-min" title="Minimize"></button>
+          <button class="light max" id="win-max" title="Maximize"></button>
+          <span class="drag-fill"></span>
+        </div>
+
+        <label class="search">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+          <input id="search" type="text" placeholder="Search" spellcheck="false" />
+        </label>
+
+        <nav id="nav"></nav>
+
+        <div class="profile-box">
+          <div class="profile-label">Profile</div>
+          <div class="profile-row">
+            <select id="profile-select"></select>
+            <button class="icon-btn" id="profile-add" title="New profile">
+              <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+        </div>
+      </aside>
+
+      <div class="content">
+        <header class="titlebar">
+          <div class="title-text">
+            <div class="crumbs" id="crumbs"></div>
+            <div class="conn" id="conn-line"></div>
+          </div>
+          <span class="drag-fill"></span>
+          <button class="btn" id="apply-btn" title="Scan for devices now">Scan devices</button>
+        </header>
+        <main id="page" class="page"></main>
+      </div>
+    </section>
+
+    <!-- Right control panel -->
+    <aside class="cc" id="cc"></aside>
+  </div>
+
+  <div id="toast"></div>
+
+  <script src="data.js"></script>
+  <script src="ui.js"></script>
+  <script src="pages.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,45 @@
+{
+  "name": "bloody-control",
+  "productName": "Bloody Control",
+  "version": "0.1.0",
+  "description": "Control center for Bloody mouse, keyboard and headset",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "test": "node test/detect.test.js"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "local.bloody.control",
+    "productName": "Bloody Control",
+    "files": [
+      "main.js",
+      "preload.js",
+      "src/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "portable": {
+      "artifactName": "BloodyControl-${version}-portable.exe"
+    }
+  }
+}
