@@ -42,6 +42,7 @@ const App = {
       window.host.onDevices((scan) => this.onScan(scan));
       window.host.lastScan().then((s) => s && s.at && this.onScan(s));
       if (window.host.onModels) window.host.onModels(() => { this.models = {}; this.lookupModels(); });
+      this.loadVendors();
       if (window.host.rgbStatus) {
         window.host.onRgb((st) => this.onRgb(st));
         window.host.rgbStatus().then((st) => this.onRgb(st));
@@ -132,9 +133,32 @@ const App = {
     if (Store.state.settings.notify && window.host) window.host.notify(title, body);
   },
 
+  // The brands' own lighting apps installed on this PC (E-HUB, Redragon, Bloody).
+  vendors: [],
+  async loadVendors() {
+    if (!window.host || !window.host.vendorApps) return;
+    const list = await window.host.vendorApps();
+    const changed = JSON.stringify(list) !== JSON.stringify(this.vendors);
+    this.vendors = Array.isArray(list) ? list : [];
+    if (changed) this.render();
+  },
+  // The installed apps for a device's brand: `fit` are for this device (they name
+  // its model, e.g. "K673", or are the brand's general app); `other` are for other models.
+  vendorAppsFor(d) {
+    const brand = d.brand || d.guess;
+    if (!brand) return { fit: [], other: [] };
+    const words = `${d.model || ''} ${d.name || ''} ${d.originalName || ''}`.toUpperCase().match(/[A-Z]*\d+[A-Z0-9]*/g) || [];
+    const fits = (a) => words.some((w) => w.length >= 3 && /[A-Z]/.test(w) && a.name.toUpperCase().replace(/[^A-Z0-9]/g, '').includes(w));
+    // An app naming no model (EWEADN E-HUB, Bloody7) covers the brand's mice and keyboards.
+    const generic = (a) => !/[A-Z]+\d{2,}/i.test(a.name) && (d.type === 'mouse' || d.type === 'keyboard');
+    const mine = this.vendors.filter((a) => a.brand === brand);
+    const ok = (a) => fits(a) || generic(a);
+    return { fit: mine.filter(ok), other: mine.filter((a) => !ok(a)) };
+  },
+
   async rescan(manual) {
     if (!window.host) { if (manual) toast('Device detection runs in the Windows app'); return; }
-    if (manual) toast('Scanning…');
+    if (manual) { toast('Scanning…'); this.loadVendors(); }
     const s = await window.host.scanDevices();
     this.onScan(s);
     if (manual) {

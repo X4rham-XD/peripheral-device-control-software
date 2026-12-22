@@ -135,6 +135,8 @@ Pages.device = (ctx) => {
     toast(v === 'auto' ? 'Lights: detected automatically' : v === 'yes' ? 'Lighting tab turned on' : 'Lighting tab turned off');
   } }, [['auto', `Auto (${d.lights.known ? 'has lights' : 'none found'})`], ['yes', 'Has lights'], ['no', 'No lights']]
     .map(([v, l]) => h('option', { value: v, selected: v === (o.lights === true ? 'yes' : o.lights === false ? 'no' : 'auto') }, l)));
+  // The brand's own app, for lights OpenRGB can't change.
+  const vendor = d.lights.live ? null : App.vendorAppsFor(d).fit[0];
   const info = [
     d.model && d.model === d.name && d.modelSource ? `Model from ${d.modelSource}` : d.model && d.model !== d.name ? `Model: ${d.model}` : null,
     d.originalName && d.originalName !== d.name ? `Windows name: ${d.originalName}` : null,
@@ -146,6 +148,7 @@ Pages.device = (ctx) => {
       h('div', { class: 'row wrap', style: { gap: '8px' } },
         info.length ? h('span', { class: 'faint', style: { fontSize: '11.5px', maxWidth: '360px', textAlign: 'right' } }, info.join(' · ')) : null,
         d.manual ? null : rename,
+        vendor ? h('button', { class: 'btn small', title: `Opens ${vendor.name}, installed on this PC`, onclick: () => openVendor(vendor) }, `Open ${vendor.name}`) : null,
         h('span', { class: 'row' }, h('span', { class: 'muted' }, 'Lights'), lightSel),
         d.manual ? null : h('span', { class: 'row' }, h('span', { class: 'muted' }, 'Type'), typeSel))),
     body, footNote(d.type));
@@ -586,7 +589,49 @@ const RgbSend = {
 };
 
 // Explains what happens to lighting changes, and turns on the lighting engine.
+async function openVendor(app) {
+  toast(`Opening ${app.name}…`);
+  const r = await window.host.vendorOpen(app.id);
+  if (r && r.error) toast(r.error);
+}
+
+// For lights OpenRGB can't change: the brand's own app, if it is installed here.
+function vendorCard(d) {
+  if (!window.host || !window.host.vendorApps || !App.vendors.length) return null;
+  const { fit, other } = App.vendorAppsFor(d);
+  const brand = d.brandName || BRAND_NAMES[d.guess] || null;
+  let title, text, apps;
+  if (fit.length) {
+    apps = [...fit, ...other];
+    title = `Change these lights with ${fit[0].name}`;
+    text = `${brand || 'The maker'}'s own app for this model is installed on this PC. Open it to change the lights on ${d.name}. Changes made on this page are only saved in Bloody Control.`;
+  } else if (other.length) {
+    apps = other;
+    title = `${brand} apps on this PC`;
+    text = `None of them names ${d.model || d.name}, but one may still work with it. Open one to try changing the lights there.`;
+  } else {
+    if (d.brand || d.guess) return null;
+    apps = App.vendors;
+    title = 'Lighting apps on this PC';
+    text = `This device's maker isn't known. If one of these apps is for ${d.name}, open it to change the lights.`;
+  }
+  return h('div', { class: 'card', style: { marginBottom: '14px' } },
+    h('div', { class: 'row between wrap', style: { gap: '12px' } },
+      h('div', { style: { flex: 1, minWidth: '240px' } }, h('h2', null, title), h('div', { class: 'note', style: { marginTop: '4px' } }, text)),
+      h('div', { class: 'row wrap', style: { gap: '8px' } },
+        ...apps.slice(0, 4).map((a, i) => h('button', { class: i === 0 && fit.length ? 'btn primary' : 'btn', onclick: () => openVendor(a) }, `Open ${a.name}`)))));
+}
+
 function lightingStatus(d) {
+  const engine = lightingEngineStatus(d);
+  if (d.lights.live) return engine;
+  const vendor = vendorCard(d);
+  if (!vendor) return engine;
+  // OpenRGB first for models it supports; the maker's app first otherwise.
+  return h('div', null, ...(d.lights.listed ? [engine, vendor] : [vendor, engine]));
+}
+
+function lightingEngineStatus(d) {
   const st = App.rgb || {};
   const live = d.lights.live;
   const card = (title, text, ...actions) => h('div', { class: 'card', style: { marginBottom: '14px' } },

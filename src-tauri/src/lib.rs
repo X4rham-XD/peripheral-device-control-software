@@ -6,6 +6,7 @@ pub mod models;
 pub mod mouse;
 pub mod openrgb;
 pub mod scan;
+pub mod vendor;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -158,6 +159,16 @@ async fn models_refresh(app: AppHandle) -> Result<models::RefreshResult, String>
 }
 
 #[tauri::command]
+async fn vendor_apps() -> Result<Vec<vendor::VendorApp>, String> {
+    tauri::async_runtime::spawn_blocking(|| vendor::find_apps(&vendor::roots())).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn vendor_open(id: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || vendor::open(&id)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn rgb_status(state: State<AppState>) -> lighting::Status {
     state.lighting.status()
 }
@@ -244,7 +255,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             window_minimize, window_maximize, window_close, devices_scan, devices_last, mouse_get, mouse_set,
             set_login_item, get_login_item, notify, save_export, models_lookup, models_refresh,
-            rgb_status, rgb_connect, rgb_rescan, rgb_install, rgb_apply
+            rgb_status, rgb_connect, rgb_rescan, rgb_install, rgb_apply, vendor_apps, vendor_open
         ])
         .build(tauri::generate_context!())
         .expect("error while starting Bloody Control")

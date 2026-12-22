@@ -69,6 +69,8 @@ Working on your PC now: detection with exact models, Bluetooth battery levels, D
 
 Saved in the app: buttons, key assign, macros (recording), EQ with a live sound preview, surround, and lighting on devices OpenRGB doesn't support.
 
+Lights OpenRGB can't change (for example the Redragon K673 Pro and EWEADN mice): if the maker's own app is installed (EWEADN E-HUB, a Redragon keyboard app, Bloody7), the device page shows an **Open** button for it. The app only finds and starts the program that is already installed. None of the makers' software is included in this project.
+
 Not yet written into the devices: Bloody and Redragon use closed USB protocols, so sending polling rate, buttons or macros into the device's memory needs that protocol worked out per model.
 
 ## Files
@@ -78,6 +80,7 @@ The Rust side, in `src-tauri/src`:
 - `lib.rs`: window, commands for the interface, background scans and downloads
 - `scan.rs`: Windows device scan (PowerShell `Get-PnpDevice`, run hidden)
 - `mouse.rs`: pointer speed and acceleration through the Windows API
+- `vendor.rs`: finds the makers' own lighting apps in Program Files and opens them
 - `models.rs`: exact-model lookup by USB ID
 - `openrgb.rs`: OpenRGB SDK network protocol
 - `lighting.rs`: which effects a device has, and sending them through OpenRGB

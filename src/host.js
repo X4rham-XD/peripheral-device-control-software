@@ -36,5 +36,7 @@
     rgbInstall: () => call('rgb_install'),
     rgbApply: (index, spec) => soft(call('rgb_apply', { index, spec: { ...(spec || {}), seq: ++seq } }).then(() => ({ ok: true }))),
     onRgb: (fn) => on('rgb:update', fn),
+    vendorApps: () => call('vendor_apps').catch(() => []),
+    vendorOpen: (id) => soft(call('vendor_open', { id: String(id) }).then(() => ({ ok: true }))),
   };
 })();

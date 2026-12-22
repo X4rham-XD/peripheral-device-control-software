@@ -27,6 +27,7 @@ const answers = {
   mouse_get: { speed: 10, accel: true },
   models_lookup: { '09DA:79EF': { model: 'Bloody W70 Max' } },
   rgb_status: { state: 'idle', devices: [] },
+  vendor_apps: [{ id: 'C:\\E-HUB.exe', name: 'EWEADN E-HUB', brand: 'ewadn' }],
 };
 const sandbox = {
   window: {},
@@ -49,7 +50,7 @@ for (const f of ['detect.js', 'host.js']) vm.runInContext(fs.readFileSync(path.j
 const host = sandbox.host;
 
 const preloadApi = ['minimize', 'maximize', 'close', 'scanDevices', 'lastScan', 'onDevices', 'mouseGet', 'mouseSet', 'setLoginItem',
-  'getLoginItem', 'notify', 'saveExport', 'lookupModels', 'refreshModels', 'onModels', 'rgbStatus', 'rgbConnect', 'rgbRescan', 'rgbInstall', 'rgbApply', 'onRgb'];
+  'getLoginItem', 'notify', 'saveExport', 'lookupModels', 'refreshModels', 'onModels', 'rgbStatus', 'rgbConnect', 'rgbRescan', 'rgbInstall', 'rgbApply', 'onRgb', 'vendorApps', 'vendorOpen'];
 assert.deepStrictEqual(Object.keys(host).sort(), preloadApi.sort(), 'same API the page used under Electron');
 
 (async () => {
@@ -91,6 +92,9 @@ assert.deepStrictEqual(Object.keys(host).sort(), preloadApi.sort(), 'same API th
   same(calls.at(-1), ['set_login_item', { on: true }]);
   await host.notify('Battery low', undefined);
   same(calls.at(-1), ['notify', { title: 'Battery low', body: '' }]);
+  same(await host.vendorApps(), answers.vendor_apps);
+  same(await host.vendorOpen('C:\\E-HUB.exe'), { ok: true });
+  same(calls.at(-1), ['vendor_open', { id: 'C:\\E-HUB.exe' }]);
   await host.saveExport('Default.bloody.json', '{}');
   same(calls.at(-1), ['save_export', { name: 'Default.bloody.json', text: '{}' }]);
   for (const f of ['minimize', 'maximize', 'close', 'getLoginItem', 'rgbStatus', 'rgbRescan', 'rgbInstall']) await host[f]();

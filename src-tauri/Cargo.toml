@@ -1,6 +1,6 @@
 [package]
 name = "bloody-control"
-version = "0.2.0"
+version = "0.2.1"
 description = "Control center for Bloody, Redragon and Ewadn mice, keyboards and headsets"
 edition = "2021"
 license = "MIT"
@@ -25,7 +25,7 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 base64 = "0.22"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 
 [profile.release]
 codegen-units = 1
