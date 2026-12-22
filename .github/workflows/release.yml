@@ -1,0 +1,58 @@
+name: Release
+
+# Run by hand from the Actions tab: builds the Windows app and publishes a
+# GitHub release tagged v<version from package.json>.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Read version
+        id: ver
+        shell: pwsh
+        run: |
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          "version=$v" >> $env:GITHUB_OUTPUT
+          if (Test-Path "release-notes/v$v.md") { "notes=release-notes/v$v.md" >> $env:GITHUB_OUTPUT }
+
+      - name: Build Windows exe and zip
+        run: npx electron-builder --win --publish never
+
+      - name: Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | Where-Object { $_.Extension -in '.exe', '.zip' } |
+            ForEach-Object { "{0}  {1}" -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } |
+            Set-Content dist/SHA256SUMS.txt -Encoding ascii
+          Get-Content dist/SHA256SUMS.txt
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: Bloody Control ${{ steps.ver.outputs.version }}
+          body_path: ${{ steps.ver.outputs.notes }}
+          generate_release_notes: ${{ steps.ver.outputs.notes == '' }}
+          files: |
+            dist/BloodyControl-${{ steps.ver.outputs.version }}-portable.exe
+            dist/BloodyControl-${{ steps.ver.outputs.version }}-win-x64.zip
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true

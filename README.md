@@ -4,7 +4,7 @@ Control center for Bloody, Redragon and Ewadn mice, keyboards and headsets.
 
 ## Run it on Windows
 
-**Easiest:** double-click `BloodyControl-0.1.0-portable.exe`. Nothing to install.
+**Easiest:** download `BloodyControl-<version>-portable.exe` from the [Releases page](https://github.com/X4rham-XD/peripheral-device-control-software/releases) and double-click it. Nothing to install.
 Windows SmartScreen may warn because the app isn't code-signed: click **More info → Run anyway**.
 
 **From source:** install Node.js, then in this folder run:
@@ -15,6 +15,11 @@ npm start
 ```
 
 To rebuild the Windows exe: `npm run dist` (output in `dist/`).
+
+## Publishing a release
+
+1. Set the new `version` in `package.json` and, optionally, write `release-notes/v<version>.md`.
+2. On GitHub open **Actions → Release → Run workflow**. It tests, builds on Windows and publishes the exe, zip and checksums as release `v<version>`.
 
 ## How detection works
 
